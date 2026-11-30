@@ -1250,7 +1250,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 <section class="panel" id="liveChart">
   <div class="pro-section-kicker">Chart workspace · Hyperliquid feed</div><h2>Live Price Chart</h2>
 
-  <details class="indicator-settings"><summary>Indicators &amp; Fibonacci settings</summary><div class="indicator-switches"><label><input type="checkbox" data-indicator="ema" checked> EMA9 / EMA21</label><label><input type="checkbox" data-indicator="volume" checked> Volume + SMA20</label><label><input type="checkbox" data-indicator="sr" checked> Support / Resistance</label><label><input type="checkbox" data-indicator="vwap"> UTC Session VWAP</label><label><input type="checkbox" data-indicator="nylevels"> NY AVWAP + ORH/ORL</label><label><input type="checkbox" data-indicator="structure"> BOS / CHOCH</label><label><input type="checkbox" data-indicator="fib"> Fibonacci (clean 0.382 / 0.5 / 0.618)</label><label><input type="checkbox" data-indicator="rsi"> RSI Panel</label><label><input type="checkbox" data-indicator="macd"> MACD Panel</label><label><input type="checkbox" data-indicator="bb"> Bollinger Bands</label></div><label class="mini" for="chartEmaPreset">Chart EMA preset (display only)</label><select id="chartEmaPreset"><option value="9,21" selected>EMA 9 / 21</option><option value="21,89">EMA 21 / 89</option><option value="13,89">EMA 13 / 89</option><option value="20,89">EMA 20 / 89</option><option value="21">EMA 21 only</option><option value="none">Hide EMA</option></select><label class="mini" for="customEmaPeriods">Custom EMA numbers (e.g. 9, 21, 50, 200)</label><input id="customEmaPeriods" type="text" inputmode="numeric" placeholder="9, 21, 50, 200" maxlength="50" aria-label="Custom EMA periods"><button type="button" id="applyCustomEma">Apply EMA</button><button type="button" id="resetCustomEma">Reset EMA</button><p id="emaInputStatus" class="muted mini" aria-live="polite">Enter 1–6 EMA periods between 2 and 500. Display only.</p><p class="muted mini">Display settings only · Confirmed entry still uses EMA9/21 and 15m + 1H.</p></details>
+  <details class="indicator-settings"><summary>Indicators &amp; Fibonacci settings</summary><div class="indicator-switches"><label><input type="checkbox" data-indicator="ema" checked> EMA9 / EMA21</label><label><input type="checkbox" data-indicator="volume" checked> Volume + SMA20</label><label><input type="checkbox" data-indicator="sr" checked> Support / Resistance</label><label><input type="checkbox" data-indicator="vwap"> UTC Session VWAP</label><label><input type="checkbox" data-indicator="nylevels" checked> NY AVWAP + ORH/ORL</label><label><input type="checkbox" data-indicator="structure"> BOS / CHOCH</label><label><input type="checkbox" data-indicator="fib"> Fibonacci (clean 0.382 / 0.5 / 0.618)</label><label><input type="checkbox" data-indicator="rsi"> RSI Panel</label><label><input type="checkbox" data-indicator="macd"> MACD Panel</label><label><input type="checkbox" data-indicator="bb"> Bollinger Bands</label></div><label class="mini" for="chartEmaPreset">Chart EMA preset (display only)</label><select id="chartEmaPreset"><option value="9,21" selected>EMA 9 / 21</option><option value="21,89">EMA 21 / 89</option><option value="13,89">EMA 13 / 89</option><option value="20,89">EMA 20 / 89</option><option value="21">EMA 21 only</option><option value="none">Hide EMA</option></select><label class="mini" for="customEmaPeriods">Custom EMA numbers (e.g. 9, 21, 50, 200)</label><input id="customEmaPeriods" type="text" inputmode="numeric" placeholder="9, 21, 50, 200" maxlength="50" aria-label="Custom EMA periods"><button type="button" id="applyCustomEma">Apply EMA</button><button type="button" id="resetCustomEma">Reset EMA</button><p id="emaInputStatus" class="muted mini" aria-live="polite">Enter 1–6 EMA periods between 2 and 500. Display only.</p><p class="muted mini">Display settings only · Confirmed entry still uses EMA9/21 and 15m + 1H.</p></details>
   <div class="chart-quickbar"><button type="button" id="chartToolsButton">⚙ Tools</button><button type="button" id="chartCleanButton">◉ Clean</button><button type="button" id="chartProButton" aria-pressed="false">◈ Pro</button><button type="button" id="chartExpandButton">⛶ Expand</button></div>
   <div class="chart-status-strip" aria-live="polite">
     <span id="chartSignalStatus" class="chart-state">WAIT · NO ENTRY</span>
@@ -3306,7 +3306,7 @@ function drawCanvasChart(
   context.scale(ratio,ratio);
 
   context.fillStyle =
-    '#0b1422';
+    '#0F1115';
 
   context.fillRect(
     0,
@@ -3411,7 +3411,7 @@ function drawCanvasChart(
     displayed.length;
 
   context.strokeStyle =
-    '#22334a';
+    'rgba(120,135,155,.10)';
 
   context.lineWidth = 1;
   context.font =
@@ -3803,7 +3803,7 @@ function drawChart(
       if(ny)items.push([ny.sessionName+' AVWAP / ORH / ORL','#eab308']);
     }
     if(Array.isArray(candleData)&&Number.isFinite(candleData.at(-1)?.c))items.push(['Close '+fmt(candleData.at(-1).c),'#edf5ff']);
-    items.push(['Time · UTC','#8292a5']);
+    items.push(['Time · ET','#8292a5']);
     for(const [label,color] of items){const item=document.createElement('span');item.textContent=label;item.style.color=color;key.appendChild(item);}
   }
   updateChartStatus(analysis,confirmed,timeframe);
@@ -3847,17 +3847,17 @@ function drawChart(
     {
       width:host.clientWidth,
       height:host.clientHeight,
-      localization:{locale:'en-US',priceFormatter:price=>priceFormatter.format(price)},
+      localization:{locale:'en-US',priceFormatter:price=>priceFormatter.format(price),timeFormatter:time=>new Date(time*1000).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'short'})},
       layout:{
-        background:{color:'#131722'},
+        background:{color:'#0F1115'},
         textColor:'#b2b5be',
         fontSize:11,
         fontFamily:'system-ui, sans-serif',
         attributionLogo:true
       },
       grid:{
-        vertLines:{color:'rgba(42,46,57,.55)'},
-        horzLines:{color:'rgba(42,46,57,.55)'}
+        vertLines:{visible:false},
+        horzLines:{color:'rgba(120,135,155,.10)'}
       },
       crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
       rightPriceScale:{
@@ -3868,7 +3868,8 @@ function drawChart(
         borderColor:'#30445e',
         timeVisible:true,
         secondsVisible:false,
-        rightOffset:5,
+        tickMarkFormatter:(time,type)=>{const d=new Date(time*1000);const options=type===0?{year:'numeric'}:type===1?{month:'short'}:type===2?{month:'short',day:'numeric'}:{hour:'2-digit',minute:'2-digit',hourCycle:'h23'};return d.toLocaleString('en-US',{...options,timeZone:'America/New_York'});},
+        rightOffset:3,
         barSpacing:10,
         minBarSpacing:4,
         borderVisible:true,
@@ -3889,7 +3890,7 @@ function drawChart(
       borderVisible:false,
       wickVisible:true,
       priceLineVisible:true,
-      lastValueVisible:false
+      lastValueVisible:true
     });
 
   candleSeries.setData(
