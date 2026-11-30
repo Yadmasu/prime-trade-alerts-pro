@@ -996,9 +996,10 @@ main>.panel{background:#111720;border:1px solid #27313e;border-radius:12px;box-s
 /* Compact chart: legend occupies its own row, never clips the time axis. */
 body #liveChart .chartwrap,body.pro-tabs-on #liveChart .chartwrap{height:auto!important;min-height:0!important;display:flex;flex-direction:column;overflow:hidden;background:#0b1422}
 body #liveChart #chartLegend{position:static;max-width:none;width:100%;box-sizing:border-box;box-shadow:none;padding:8px 10px;font-size:11px;line-height:1.5}
-body #liveChart #tvchart,body.pro-tabs-on #liveChart #tvchart{height:clamp(290px,40vh,420px)!important;min-height:0!important;flex:none;width:100%;box-sizing:border-box}
+body #liveChart #tvchart,body.pro-tabs-on #liveChart #tvchart{height:clamp(330px,48vh,500px)!important;min-height:0!important;flex:none;width:100%;box-sizing:border-box}
 body #liveChart #interactiveChart,body #liveChart #priceChart{height:100%!important;min-height:0!important;width:100%!important}
 body #liveChart .chartwrap{min-width:0;box-sizing:border-box}
+#liveChart .indicator-settings:not([open]){display:none!important}
 body #liveChart.chart-expanded #tvchart,body.pro-tabs-on #liveChart.chart-expanded #tvchart{height:clamp(380px,65vh,680px)!important}
 #primeChartKey{display:flex;flex-wrap:wrap;gap:6px 14px;padding:6px 10px;color:#a7b9ce;font-size:10px;line-height:1.4}
 /* Final iPhone fit: constrain flex/grid items before measuring the chart. */
@@ -1250,7 +1251,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 <section class="panel" id="liveChart">
   <div class="pro-section-kicker">Chart workspace · Hyperliquid feed</div><h2>Live Price Chart</h2>
 
-  <details class="indicator-settings"><summary>Indicators &amp; Fibonacci settings</summary><div class="indicator-switches"><label><input type="checkbox" data-indicator="ema" checked> EMA9 / EMA21</label><label><input type="checkbox" data-indicator="volume" checked> Volume + SMA20</label><label><input type="checkbox" data-indicator="sr" checked> Support / Resistance</label><label><input type="checkbox" data-indicator="vwap"> UTC Session VWAP</label><label><input type="checkbox" data-indicator="nylevels" checked> NY AVWAP + ORH/ORL</label><label><input type="checkbox" data-indicator="structure"> BOS / CHOCH</label><label><input type="checkbox" data-indicator="fib"> Fibonacci (clean 0.382 / 0.5 / 0.618)</label><label><input type="checkbox" data-indicator="rsi"> RSI Panel</label><label><input type="checkbox" data-indicator="macd"> MACD Panel</label><label><input type="checkbox" data-indicator="bb"> Bollinger Bands</label></div><label class="mini" for="chartEmaPreset">Chart EMA preset (display only)</label><select id="chartEmaPreset"><option value="9,21" selected>EMA 9 / 21</option><option value="21,89">EMA 21 / 89</option><option value="13,89">EMA 13 / 89</option><option value="20,89">EMA 20 / 89</option><option value="21">EMA 21 only</option><option value="none">Hide EMA</option></select><label class="mini" for="customEmaPeriods">Custom EMA numbers (e.g. 9, 21, 50, 200)</label><input id="customEmaPeriods" type="text" inputmode="numeric" placeholder="9, 21, 50, 200" maxlength="50" aria-label="Custom EMA periods"><button type="button" id="applyCustomEma">Apply EMA</button><button type="button" id="resetCustomEma">Reset EMA</button><p id="emaInputStatus" class="muted mini" aria-live="polite">Enter 1–6 EMA periods between 2 and 500. Display only.</p><p class="muted mini">Display settings only · Confirmed entry still uses EMA9/21 and 15m + 1H.</p></details>
+  <details class="indicator-settings"><summary>Indicators &amp; Fibonacci settings</summary><div class="indicator-switches"><label><input type="checkbox" data-indicator="ema" checked> EMA9 / EMA21</label><label><input type="checkbox" data-indicator="volume" checked> Volume</label><label><input type="checkbox" data-indicator="volma"> Volume SMA20</label><label><input type="checkbox" data-indicator="sr" checked> Support / Resistance</label><label><input type="checkbox" data-indicator="vwap"> UTC Session VWAP</label><label><input type="checkbox" data-indicator="nylevels"> NY AVWAP + ORH/ORL</label><label><input type="checkbox" data-indicator="structure"> BOS / CHOCH</label><label><input type="checkbox" data-indicator="fib"> Fibonacci (clean 0.382 / 0.5 / 0.618)</label><label><input type="checkbox" data-indicator="rsi"> RSI Panel</label><label><input type="checkbox" data-indicator="macd"> MACD Panel</label><label><input type="checkbox" data-indicator="bb"> Bollinger Bands</label></div><label class="mini" for="chartEmaPreset">Chart EMA preset (display only)</label><select id="chartEmaPreset"><option value="9,21" selected>EMA 9 / 21</option><option value="21,89">EMA 21 / 89</option><option value="13,89">EMA 13 / 89</option><option value="20,89">EMA 20 / 89</option><option value="21">EMA 21 only</option><option value="none">Hide EMA</option></select><label class="mini" for="customEmaPeriods">Custom EMA numbers (e.g. 9, 21, 50, 200)</label><input id="customEmaPeriods" type="text" inputmode="numeric" placeholder="9, 21, 50, 200" maxlength="50" aria-label="Custom EMA periods"><button type="button" id="applyCustomEma">Apply EMA</button><button type="button" id="resetCustomEma">Reset EMA</button><p id="emaInputStatus" class="muted mini" aria-live="polite">Enter 1–6 EMA periods between 2 and 500. Display only.</p><p class="muted mini">Display settings only · Confirmed entry still uses EMA9/21 and 15m + 1H.</p></details>
   <div class="chart-quickbar"><button type="button" id="chartToolsButton">⚙ Tools</button><button type="button" id="chartCleanButton">◉ Clean</button><button type="button" id="chartProButton" aria-pressed="false">◈ Pro</button><button type="button" id="chartExpandButton">⛶ Expand</button></div>
   <div class="chart-status-strip" aria-live="polite">
     <span id="chartSignalStatus" class="chart-state">WAIT · NO ENTRY</span>
@@ -3796,7 +3797,7 @@ function drawChart(
     const enabled=k=>document.querySelector('[data-indicator="'+k+'"]')?.checked;
     const items=[];
     if(enabled('ema'))chartEmaPeriods().forEach((period,i)=>items.push(['EMA '+period,['#58a6ff','#f59e0b','#c084fc','#f472b6','#2dd4bf','#a7b9ce'][i]||'#a7b9ce']));
-    if(enabled('volume'))items.push(['Vol + SMA20','#a7b9ce']);
+    if(enabled('volume'))items.push([enabled('volma')?'Vol + SMA20':'Volume','#a7b9ce']);
     if(enabled('vwap'))items.push(['UTC VWAP','#a78bfa']);
     if(enabled('nylevels')&&timeframe==='15m'){
       const ny=Array.isArray(candleData)?openingRangeAndVwap(candleData):null;
@@ -3984,7 +3985,7 @@ function drawChart(
     });
     volumeMA.priceScale().applyOptions({scaleMargins:{top:.80,bottom:0}});
     volumeMA.setData(volumeAverage);
-    volumeMA.applyOptions({visible:visible("volume")});
+    volumeMA.applyOptions({visible:visible("volume")&&visible("volma")});
   }
 
   // Clean overlays: UTC session VWAP and eight recent-swing Fibonacci levels.
@@ -5271,7 +5272,7 @@ setInterval(()=>{
   };
   if(cleanButton){
     cleanButton.setAttribute('aria-pressed','false');
-    cleanButton.title='Clean chart: candles, EMA9/21 and volume; tap again to restore';
+    cleanButton.title='Clean chart: candles, EMA9/21, support/resistance and volume; tap again to restore';
     cleanButton.onclick=()=>{
       const inputs=[...document.querySelectorAll('[data-indicator]')];
       const preset=document.getElementById('chartEmaPreset');
@@ -5282,7 +5283,7 @@ setInterval(()=>{
           preset:preset?.value,
           custom:custom?.dataset.applied||null
         };
-        inputs.forEach(x=>{x.checked=['ema','volume'].includes(x.dataset.indicator);});
+        inputs.forEach(x=>{x.checked=['ema','volume','sr'].includes(x.dataset.indicator);});
         if(preset)preset.value='9,21';
         if(custom)delete custom.dataset.applied;
         const details=document.querySelector('#liveChart .indicator-settings');
@@ -5315,7 +5316,7 @@ setInterval(()=>{
     if(!savedProSettings){
       savedProSettings=Object.fromEntries(inputs.map(x=>[x.dataset.indicator,x.checked]));
       inputs.forEach(x=>{
-        x.checked=['ema','volume','sr','vwap','rsi','nylevels','structure'].includes(x.dataset.indicator);
+        x.checked=['ema','volume','volma','sr','vwap','rsi','nylevels','structure'].includes(x.dataset.indicator);
       });
       proButton.textContent='◈ Pro ON';
       proButton.setAttribute('aria-pressed','true');
