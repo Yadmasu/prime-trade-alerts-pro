@@ -1123,6 +1123,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
   <div class="mover-tabs" id="moverTabs">
     <button data-mover="all" class="active">Most Active</button>
     <button data-mover="gainers">Gainers</button>
+    <button data-mover="early">Early Setup Zone</button>
     <button data-mover="losers">Losers</button>
     <button data-mover="watchlist">★ Watchlist</button>
     <button data-mover="cross">EMA CROSS</button>
@@ -1692,17 +1693,20 @@ function updateMarkets(){
 
 /* Cross discovery is separate from all confirmed-entry and notification logic. */
 function renderCrossList(query=''){
+  const early=moverFilter==='early';
   const rows=crossResults
+    .filter(item=>!early || (Date.now()-item.time<=30*MIN && item.volumeRatio>=1.5))
     .filter(item=>(item.id+' '+item.asset).toUpperCase().includes(query))
     .sort((a,b)=>b.time-a.time || (b.notional||0)-(a.notional||0));
   const suffix=crossScanBusy?' · scanning '+crossScanned+'/'+crossExpected:
     crossScanDone?' · scanned '+crossScanned+' markets'+(crossFailed?' · '+crossFailed+' unavailable':''):
     ' · select Refresh to scan';
   $('marketListStatus').textContent=
-    rows.length+' recent '+crossTimeframe+' EMA9/21 crosses'+suffix;
+    rows.length+(early?' early setup zones · 15m':' recent '+crossTimeframe+' EMA9/21 crosses')+suffix;
   if(!rows.length){
     $('cryptoMarketList').innerHTML='<div class="empty-state">'+
       (crossScanBusy?'Checking completed Hyperliquid candles…':
+       early&&crossScanDone?'No fresh early setups found.':
        crossScanDone?'No recent EMA9/21 crosses found in checked markets.':
        'Loading EMA cross discoveries…')+'</div>';
     return;
@@ -1715,7 +1719,7 @@ function renderCrossList(query=''){
         <div class="market-symbol">${esc(item.id)}</div>
         <div class="market-sub">${esc(crossTimeframe.toUpperCase())}
           · ${esc(ny(item.time))} · Cross $${fmt(item.crossPrice)} · VOL ${Number.isFinite(item.volumeRatio)?item.volumeRatio.toFixed(2)+'×':'—'}
-          · preliminary only</div>
+          · ${early?'EMA9–21 zone at cross $'+fmt(Math.min(item.ema9,item.ema21))+'–$'+fmt(Math.max(item.ema9,item.ema21))+' · watch only':'preliminary only'}</div>
       </div>
       <div class="market-price">${fmt(item.price)}</div>
       <div class="market-change ${item.direction==='BUY CROSS'?'up':'down'}">
@@ -1808,7 +1812,7 @@ function renderCryptoMarket(){
   $('fallingCount').textContent=falling;
   $('marketNotional').textContent='$'+compact(total);
 
-  if(moverFilter==='cross'){renderCrossList(query);return;}
+  if(['early','cross'].includes(moverFilter)){renderCrossList(query);return;}
 
   let rows=marketRows.filter(item=>
     (item.id+' '+item.asset).toUpperCase().includes(query)
@@ -4950,6 +4954,7 @@ $('moverTabs')
           )
       );
 
+    if(moverFilter==='early'){setCrossTimeframe('15m');return;}
     renderCryptoMarket();
     if(moverFilter==='cross')scanCrosses();
 
@@ -5178,10 +5183,10 @@ loadMarkets()
 
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden&&marketInfo.has($('market').value))analyze();
-  if(!document.hidden&&moverFilter==='cross'&&!crossScanBusy)scanCrosses();
+  if(!document.hidden&&['early','cross'].includes(moverFilter)&&!crossScanBusy)scanCrosses();
 });
 setInterval(()=>{
-  if(moverFilter==='cross'&&!document.hidden&&!crossScanBusy)scanCrosses();
+  if(['early','cross'].includes(moverFilter)&&!document.hidden&&!crossScanBusy)scanCrosses();
 },5*MIN);
 
 </script>

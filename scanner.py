@@ -171,8 +171,17 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
     return markets
 
 
+_history_cache = {}
+
+
 async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days: int) -> list[dict]:
     now = int(time.time() * 1000)
+    duration = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[interval]
+    last_closed = now // duration * duration - duration
+    key = (coin, interval, days)
+    cached = _history_cache.get(key)
+    if cached and cached[-1]["t"] == last_closed:
+        return cached
     raw = await post(session, {
         "type": "candleSnapshot",
         "req": {
@@ -182,14 +191,16 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
             "endTime": now,
         },
     })
-    duration = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[interval]
     unique = {}
     for item in raw or []:
         row = {key: float(item[key]) for key in ("o", "h", "l", "c", "v")}
         row["t"] = int(item["t"])
         if row["t"] + duration <= now and row["c"] > 0 and row["o"] > 0:
             unique[row["t"]] = row
-    return sorted(unique.values(), key=lambda row: row["t"])
+    rows = sorted(unique.values(), key=lambda row: row["t"])
+    if rows and rows[-1]["t"] == last_closed:
+        _history_cache[key] = rows
+    return rows
 
 
 NY = ZoneInfo("America/New_York")
@@ -351,8 +362,8 @@ def fmt(value: float, size_decimals:int) -> str:
     return format(price, f".{places}f")
 
 
-async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict) -> None:
-    title = f"PRIME TRADE ALERTS PRO · {signal['side']} · {market.coin}"
+async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
+    title = f"PRIME TRADE ALERTS PRO · GOOD ENTRY · {signal['side']} · {market.coin}"
     body = (
         f"ENTRY {fmt(signal['entry'], market.size_decimals)} | SL {fmt(signal['stop'], market.size_decimals)} | "
         f"TP1 {fmt(signal['tp1'], market.size_decimals)} | TP2 {fmt(signal['tp2'], market.size_decimals)} | "
@@ -360,10 +371,10 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
     )
     if DRY_RUN:
         print(title, body, flush=True)
-        return
+        return True
     if not REST_KEY:
         print("Push delivery unavailable: OneSignal REST key not configured", flush=True)
-        return
+        return False
     headers = {"Authorization": f"Key {REST_KEY}", "Content-Type": "application/json"}
     payload = {
         "app_id": APP_ID,
@@ -376,6 +387,8 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
         "data": {"market": market.coin, **signal},
     }
     for attempt in range(4):
+        if not await verify_fresh_signal(session, market, signal):
+            return False
         try:
             async with session.post(ONESIGNAL_API, headers=headers, json=payload, timeout=20) as response:
                 if response.status < 300:
@@ -385,7 +398,7 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
                     if not notification_id or recipients == 0:
                         raise RuntimeError("OneSignal accepted request without a deliverable notification (no id or zero recipients)")
                     print(f"OneSignal accepted: notification_id={notification_id} recipients={recipients if recipients is not None else 'unknown'} market={market.coin}", flush=True)
-                    return
+                    return True
                 message = await response.text()
                 if response.status not in (429, 500, 502, 503, 504) or attempt == 3:
                     raise RuntimeError(f"OneSignal {response.status}: {message}")
@@ -408,9 +421,36 @@ def save_state(state: dict) -> None:
     temp.replace(STATE_FILE)
 
 
+async def untouched_since_confirmation(session, market, signal):
+    start = int(signal["candle"]) + 900_000
+    now = int(time.time() * 1000)
+    if not 0 <= now - start <= MAX_SIGNAL_AGE * 1000:
+        return False
+    raw = await post(session, {"type": "candleSnapshot", "req": {
+        "coin": market.coin, "interval": "1m", "startTime": start, "endTime": now,
+    }})
+    seen = set()
+    for bar in raw:
+        stamp = int(bar["t"])
+        if stamp < start or stamp > now:
+            continue
+        low, high = float(bar["l"]), float(bar["h"])
+        if not 0 < low <= high or not math.isfinite(high):
+            return False
+        if signal["side"] == "LONG":
+            if high >= signal["tp1"] or low <= signal["stop"]:
+                return False
+        elif low <= signal["tp1"] or high >= signal["stop"]:
+            return False
+        seen.add(stamp)
+    return all(t in seen for t in range(start, now + 1, 60_000))
+
+
 async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
     """Fail closed on stale or unverifiable prices immediately before sending."""
     try:
+        if not await untouched_since_confirmation(session, market, signal):
+            return False
         dex = market.coin.split(":", 1)[0] if ":" in market.coin else ""
         request = {"type": "metaAndAssetCtxs"}
         if dex:
@@ -467,14 +507,13 @@ async def run_cycle() -> None:
         for market, signal, key in candidates:
             if sent >= MAX_ALERTS_PER_RUN:
                 break
-            if not await verify_fresh_signal(session, market, signal):
-                print(f"Skip unverifiable or stale pre-send signal {market.coin}", flush=True)
-                continue
             if not REST_KEY and not DRY_RUN:
                 raise RuntimeError("No notification channel configured")
-            await send_push(session, market, signal)
+            if not await send_push(session, market, signal):
+                continue
             sent += 1
             if not DRY_RUN:
+                print(f"Accepted market={market.coin} latency_s={time.time() - signal['candle'] / 1000 - 900:.1f}", flush=True)
                 state[key] = now
                 save_state(state)
 
@@ -490,8 +529,8 @@ async def main() -> None:
         if RUN_ONCE:
             return
         now = time.time()
-        next_run = (math.floor(now / 900) + 1) * 900 + 35
-        await asyncio.sleep(max(30, next_run - now))
+        next_run = (math.floor(now / 60) + 1) * 60 + 1
+        await asyncio.sleep(max(0, next_run - now))
 
 
 if __name__ == "__main__":

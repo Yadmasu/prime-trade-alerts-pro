@@ -87,6 +87,17 @@ class SessionAndParityTests(unittest.TestCase):
 
 
 class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tp1_stop_and_minute_coverage(self):
+        market = scanner.Market("TEST", 2000000, 100)
+        for side, target, stop in [("LONG", 104, 98), ("SHORT", 96, 102)]:
+            signal = dict(candle=0, side=side, tp1=target, stop=stop)
+            for extrema, expected in [((99,101), True), ((98,104),False), ((96,102),False), (None,False)]:
+                rows = [{"t":900000, "l":99,"h":101}]
+                if extrema:
+                    rows.append({"t":960000,"l":extrema[0],"h":extrema[1]})
+                with patch("scanner.post",return_value=rows), patch("scanner.time.time",return_value=961):
+                    self.assertEqual(await scanner.untouched_since_confirmation(None, market, signal), expected)
+
     async def test_fresh_price_and_rejections(self):
         market = scanner.Market("TEST", 2000000, 100, 2)
         signal = {"side":"LONG","entry":100,"stop":98,"max_drift":0.5,"candle":1000000}
@@ -96,7 +107,7 @@ class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
             (100,2000000,4000,False),
         ]:
             data = [{"universe":[{"name":"TEST"}]},[{"midPx":str(px),"dayNtlVlm":str(notional)}]]
-            with patch("scanner.post",return_value=data), patch("scanner.time.time",return_value=now):
+            with patch("scanner.untouched_since_confirmation",return_value=True), patch("scanner.post",return_value=data), patch("scanner.time.time",return_value=now):
                 self.assertEqual(await scanner.verify_fresh_signal(None,market,signal),expected)
 
 
