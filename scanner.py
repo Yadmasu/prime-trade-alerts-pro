@@ -2,6 +2,7 @@
 """YOYO 24/7 confirmed-signal scanner for Hyperliquid perpetual markets."""
 from __future__ import annotations
 
+from contextlib import suppress
 import fcntl
 import asyncio
 import json
@@ -192,6 +193,87 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
 
 
 _history_cache = {}
+
+
+_stream_markets = set()
+
+
+def ingest_candle(item, pending, subscribed, now):
+    """Promote a streamed 15m bar only after seeing its direct successor."""
+    coin = item.get("s")
+    if coin not in subscribed or item.get("i") != "15m":
+        return
+    duration = 900_000
+    try:
+        start = int(item["t"])
+        row = {key: float(item[key]) for key in ("o", "h", "l", "c", "v")}
+        if (start % duration or start > now or not all(map(math.isfinite, row.values()))
+                or row["l"] <= 0 or row["v"] < 0
+                or row["l"] > min(row["o"], row["c"])
+                or row["h"] < max(row["o"], row["c"])):
+            raise ValueError("invalid candle")
+    except (ValueError, KeyError, TypeError, OverflowError):
+        pending.pop(coin, None)
+        return
+    row["t"] = start
+    previous = pending.get(coin)
+    if previous and start < previous["t"]:
+        return
+    pending[coin] = row
+    key = (coin, "15m", 13)
+    history = _history_cache.get(key)
+    if (history and previous and previous["t"] == start - duration
+            and history[-1]["t"] == start - 2 * duration):
+        cutoff = now - 13 * 86_400_000
+        _history_cache[key] = [bar for bar in history if bar["t"] >= cutoff] + [previous]
+
+
+async def stream_candles():
+    delay = 2
+    async with aiohttp.ClientSession(trust_env=True) as session:
+        while True:
+            if not _stream_markets:
+                await asyncio.sleep(1)
+                continue
+            pending = {}
+            subscribed = set()
+            try:
+                async with session.ws_connect("wss://api.hyperliquid.xyz/ws", heartbeat=20) as ws:
+                    last_message = time.monotonic()
+                    next_sync = 0
+                    while True:
+                        if time.monotonic() >= next_sync:
+                            wanted = set(sorted(_stream_markets)[:1000])
+                            for method, coins in (("unsubscribe", subscribed - wanted),
+                                                  ("subscribe", wanted - subscribed)):
+                                for coin in sorted(coins):
+                                    await ws.send_json({"method": method, "subscription": {
+                                        "type": "candle", "coin": coin, "interval": "15m"}})
+                                    pending.pop(coin, None)
+                                    await asyncio.sleep(.05)
+                            subscribed = wanted
+                            next_sync = time.monotonic() + 5
+                        try:
+                            message = await ws.receive(timeout=5)
+                        except asyncio.TimeoutError:
+                            if time.monotonic() - last_message > 45:
+                                raise
+                            continue
+                        if message.type != aiohttp.WSMsgType.TEXT:
+                            raise ConnectionError("candle stream closed")
+                        event = message.json()
+                        if event.get("channel") == "error":
+                            raise ConnectionError("candle subscription error")
+                        if event.get("channel") == "candle":
+                            data = event["data"]
+                            for item in data if isinstance(data, list) else [data]:
+                                ingest_candle(item, pending, subscribed, int(time.time() * 1000))
+                            last_message = time.monotonic()
+                            delay = 2
+            except (aiohttp.ClientError, OSError, asyncio.TimeoutError, ValueError, KeyError, AttributeError) as error:
+                print(f"Candle stream reconnect error={type(error).__name__} delay_s={delay}", flush=True)
+                await asyncio.sleep(delay)
+                delay = min(60, delay * 2)
 
 
 async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days: int) -> list[dict]:
@@ -514,6 +596,8 @@ async def run_cycle() -> None:
     connector = aiohttp.TCPConnector(limit=SCAN_CONCURRENCY)
     async with aiohttp.ClientSession(connector=connector, trust_env=True) as session:
         markets = await discover_markets(session)
+        _stream_markets.clear()
+        _stream_markets.update(market.coin for market in markets)
         print(f"Scanning {len(markets)} liquid perpetual markets", flush=True)
         semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
         diagnostics = Counter()
@@ -552,7 +636,7 @@ async def run_cycle() -> None:
         print(f"Confirmed fresh signal candidates: {candidates} accepted={sent}", flush=True)
 
 
-async def main() -> None:
+async def scan_loop() -> None:
     while True:
         started = time.monotonic()
         print(f"Scan started unix_s={time.time():.3f}", flush=True)
@@ -567,6 +651,19 @@ async def main() -> None:
         await asyncio.sleep(max(0, 60 - (time.monotonic() - started)))
 
 
+async def main() -> None:
+    if RUN_ONCE:
+        await scan_loop()
+        return
+    stream = asyncio.create_task(stream_candles())
+    try:
+        await scan_loop()
+    finally:
+        stream.cancel()
+        with suppress(asyncio.CancelledError):
+            await stream
+
+
 if __name__ == "__main__":
     with STATE_FILE.with_name(STATE_FILE.name + ".lock").open("a") as lock:
         try:
@@ -575,4 +672,3 @@ if __name__ == "__main__":
             print("Scanner already active for this state file", flush=True)
         else:
             asyncio.run(main())
-
