@@ -45,7 +45,6 @@ async def extend_cooldown(seconds):
 MIN_VOLUME_RATIO = max(1.5, float(os.getenv("MIN_VOLUME_RATIO", "1.5")))
 MIN_24H_NOTIONAL = float(os.getenv("MIN_24H_NOTIONAL", "1000000"))
 MAX_SIGNAL_AGE = int(os.getenv("MAX_SIGNAL_AGE_SECONDS", "1800"))
-MAX_ALERTS_PER_RUN = min(1, max(0, int(os.getenv("MAX_ALERTS_PER_RUN", "1"))))
 BTC_EXCLUDED = os.getenv("BTC_EXCLUDED", "false").lower() == "true"
 DRY_RUN = os.getenv("DRY_RUN", "true").lower() not in ("false", "0", "no")
 RUN_ONCE = os.getenv("RUN_ONCE", "false").lower() == "true"
@@ -487,47 +486,39 @@ async def run_cycle() -> None:
         semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
         diagnostics = Counter()
         cycle_start = time.monotonic()
-        confirmed_at = {}
-        async def timed_scan(market):
-            result = await scan_market(session, semaphore, market, diagnostics)
-            if result[1]:
-                confirmed_at[market.coin] = time.monotonic()
-            return result
-        results = await asyncio.gather(*(timed_scan(market) for market in markets))
-        print(f"Scan duration_s={time.monotonic() - cycle_start:.3f}", flush=True)
-        print(f"Scan gate breakdown (first failed gate): {json.dumps(dict(diagnostics), sort_keys=True)}", flush=True)
         state = load_state()
         now = int(time.time())
         state = {key: value for key, value in state.items() if now - int(value) < 14 * 86_400}
-        candidates = []
-        for market, signal in results:
-            if not signal:
-                continue
-            key = f"{market.coin}:{signal['side']}:{signal['candle']}"
-            if key in state:
-                continue
-            candidates.append((market, signal, key))
+        seen = set()
+        candidates = sent = 0
 
-        candidates.sort(
-            key=lambda item: (item[1]["volume"], item[0].notional),
-            reverse=True,
-        )
-        print(f"Confirmed fresh signal candidates: {len(candidates)}", flush=True)
-        sent = 0
-        for market, signal, key in candidates:
-            if sent >= MAX_ALERTS_PER_RUN:
-                print(f"Alert deferred market={market.coin} reason=cycle_alert_limit", flush=True)
-                continue
-            print(f"Alert attempt market={market.coin} confirmation_wait_s={time.monotonic() - confirmed_at[market.coin]:.3f}", flush=True)
-            if not REST_KEY and not DRY_RUN:
-                raise RuntimeError("No notification channel configured")
-            if not await send_push(session, market, signal):
-                continue
-            sent += 1
-            if not DRY_RUN:
-                print(f"Accepted market={market.coin} latency_s={time.time() - signal['candle'] / 1000 - 900:.1f}", flush=True)
-                state[key] = now
-                save_state(state)
+        async def scan_and_dispatch(market):
+            nonlocal candidates, sent
+            market, signal = await scan_market(session, semaphore, market, diagnostics)
+            if not signal:
+                return
+            confirmed_at = time.monotonic()
+            key = f"{market.coin}:{signal['side']}:{signal['candle']}"
+            if key in state or key in seen:
+                return
+            seen.add(key)
+            candidates += 1
+            try:
+                print(f"Alert attempt market={market.coin} confirmation_wait_s={time.monotonic() - confirmed_at:.3f}", flush=True)
+                if not await send_push(session, market, signal):
+                    return
+                sent += 1
+                if not DRY_RUN:
+                    state[key] = int(time.time())
+                    save_state(state)
+                    print(f"Accepted market={market.coin} latency_s={time.time() - signal['candle'] / 1000 - 900:.1f}", flush=True)
+            except Exception as error:
+                print(f"Alert delivery failed market={market.coin} error={type(error).__name__}", flush=True)
+
+        await asyncio.gather(*(scan_and_dispatch(market) for market in markets))
+        print(f"Scan duration_s={time.monotonic() - cycle_start:.3f}", flush=True)
+        print(f"Scan gate breakdown (first failed gate): {json.dumps(dict(diagnostics), sort_keys=True)}", flush=True)
+        print(f"Confirmed fresh signal candidates: {candidates} accepted={sent}", flush=True)
 
 
 async def main() -> None:
