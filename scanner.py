@@ -486,7 +486,15 @@ async def run_cycle() -> None:
         print(f"Scanning {len(markets)} liquid perpetual markets", flush=True)
         semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
         diagnostics = Counter()
-        results = await asyncio.gather(*(scan_market(session, semaphore, market, diagnostics) for market in markets))
+        cycle_start = time.monotonic()
+        confirmed_at = {}
+        async def timed_scan(market):
+            result = await scan_market(session, semaphore, market, diagnostics)
+            if result[1]:
+                confirmed_at[market.coin] = time.monotonic()
+            return result
+        results = await asyncio.gather(*(timed_scan(market) for market in markets))
+        print(f"Scan duration_s={time.monotonic() - cycle_start:.3f}", flush=True)
         print(f"Scan gate breakdown (first failed gate): {json.dumps(dict(diagnostics), sort_keys=True)}", flush=True)
         state = load_state()
         now = int(time.time())
@@ -508,7 +516,9 @@ async def run_cycle() -> None:
         sent = 0
         for market, signal, key in candidates:
             if sent >= MAX_ALERTS_PER_RUN:
-                break
+                print(f"Alert deferred market={market.coin} reason=cycle_alert_limit", flush=True)
+                continue
+            print(f"Alert attempt market={market.coin} confirmation_wait_s={time.monotonic() - confirmed_at[market.coin]:.3f}", flush=True)
             if not REST_KEY and not DRY_RUN:
                 raise RuntimeError("No notification channel configured")
             if not await send_push(session, market, signal):
