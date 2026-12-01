@@ -111,6 +111,37 @@ class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await scanner.verify_fresh_signal(None,market,signal),expected)
 
 
+
+class DispatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_independent_dispatch_and_deduplication(self):
+        import asyncio
+        import time
+        for failure, existing in [(False, False), (True, False), (False, True)]:
+            with self.subTest(failure=failure, existing=existing):
+                events, state, saved = [], {}, []
+                if existing:
+                    state["A:LONG:0"] = int(time.time())
+                async def discover(session):
+                    return [scanner.Market(x, 2000000, 100) for x in ["A", "B", "A", "SLOW", "REJECT"]]
+                async def scan(session, semaphore, market, diagnostics):
+                    await asyncio.sleep(.2 if market.coin == "SLOW" else .01 if market.coin == "A" else .03)
+                    events.append(("scan", market.coin))
+                    return market, None if market.coin in ("SLOW", "REJECT") else {"side": "LONG", "candle": 0}
+                async def push(session, market, signal):
+                    events.append(("push", market.coin))
+                    if failure and market.coin == "A":
+                        raise RuntimeError("mock provider failure")
+                    return True
+                with patch("scanner.discover_markets", discover), patch("scanner.scan_market", scan), patch("scanner.send_push", push), patch("scanner.load_state", return_value=state), patch("scanner.save_state", side_effect=lambda s: saved.append(s.copy())), patch("scanner.DRY_RUN", False):
+                    await scanner.run_cycle()
+                self.assertLess(events.index(("push", "B")), events.index(("scan", "SLOW")))
+                self.assertEqual(events.count(("push", "A")), 0 if existing else 1)
+                self.assertEqual(events.count(("push", "B")), 1)
+                self.assertNotIn(("push", "REJECT"), events)
+                self.assertIn("B:LONG:0", saved[-1])
+                self.assertEqual("A:LONG:0" in saved[-1], not failure)
+
+
 if __name__ == "__main__":
     unittest.main()
 
