@@ -182,16 +182,18 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
     cached = _history_cache.get(key)
     if cached and cached[-1]["t"] == last_closed:
         return cached
+    history_start = now - days * 86_400_000
+    fetch_start = max(history_start, cached[-1]["t"]) if cached else history_start
     raw = await post(session, {
         "type": "candleSnapshot",
         "req": {
             "coin": coin,
             "interval": interval,
-            "startTime": now - days * 86_400_000,
+            "startTime": fetch_start,
             "endTime": now,
         },
     })
-    unique = {}
+    unique = {row["t"]: row for row in cached or [] if row["t"] >= history_start}
     for item in raw or []:
         row = {key: float(item[key]) for key in ("o", "h", "l", "c", "v")}
         row["t"] = int(item["t"])
