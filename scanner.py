@@ -129,6 +129,26 @@ async def post(session: aiohttp.ClientSession, body: dict) -> object:
             await asyncio.sleep(min(60.0, 2 ** (attempt + 1)) + random.uniform(0, 1))
     raise RuntimeError("Hyperliquid request failed")
 
+_metadata_requests = {}
+
+
+async def metadata(session, dex=""):
+    """Share concurrent metadata reads, without reusing completed snapshots."""
+    key = (id(session), dex)
+    task = _metadata_requests.get(key)
+    if task is None or task.done():
+        body = {"type": "metaAndAssetCtxs"}
+        if dex:
+            body["dex"] = dex
+        task = asyncio.create_task(post(session, body))
+        _metadata_requests[key] = task
+        def release(completed):
+            if _metadata_requests.get(key) is completed:
+                _metadata_requests.pop(key, None)
+        task.add_done_callback(release)
+    return await asyncio.shield(task)
+
+
 async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
     dexes = [""]
     try:
@@ -153,7 +173,7 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
         if dex:
             body["dex"] = dex
         try:
-            data = await post(session, body)
+            data = await metadata(session, dex)
         except Exception:
             continue
         universe = (data[0] or {}).get("universe", [])
@@ -467,7 +487,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
         request = {"type": "metaAndAssetCtxs"}
         if dex:
             request["dex"] = dex
-        data = await post(session, request)
+        data = await metadata(session, dex)
         universe = data[0]["universe"]
         index = next(i for i, asset in enumerate(universe)
                      if (f"{dex}:{asset['name']}" if dex and ":" not in asset["name"] else asset["name"]) == market.coin
