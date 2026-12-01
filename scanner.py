@@ -234,6 +234,14 @@ def opening_range_and_vwap(rows: list[dict]) -> tuple[float, float, float] | Non
     return max(row["h"] for row in opening), min(row["l"] for row in opening), vwap
 
 
+def breaks_structure(rows, side):
+    previous = rows[-6:-1]
+    close = rows[-1]["c"]
+    if side == "LONG":
+        return close > max(row["h"] for row in previous)
+    return close < min(row["l"] for row in previous)
+
+
 def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict], diagnostics=None) -> dict | None:
     def reject(reason):
         if diagnostics is not None:
@@ -281,9 +289,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     if not 0 <= age <= MAX_SIGNAL_AGE * 1000:
         return reject('stale_candle')
 
-    previous = rows15[-6:-1]
-    breakout = (last["c"] > max(row["h"] for row in previous)
-                if side == "LONG" else last["c"] < min(row["l"] for row in previous))
+    breakout = breaks_structure(rows15, side)
     strong_close = (
         last["c"] > last["o"] and last["c"] > ema9_15[-1] and
         last["c"] - last["o"] >= average_range * .20
@@ -332,6 +338,10 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
                 return market, None
             if not volume_ratio(rows15) >= MIN_VOLUME_RATIO:
                 if diagnostics is not None: diagnostics['volume_prefilter'] += 1
+                return market, None
+            if not (breaks_structure(rows15, "LONG") or breaks_structure(rows15, "SHORT")):
+                if diagnostics is not None:
+                    diagnostics['structure_prefilter'] += 1
                 return market, None
             rows1h, rows4h = await asyncio.gather(
                 candles(session, market.coin, "1h", 17),
@@ -497,14 +507,13 @@ async def run_cycle() -> None:
             market, signal = await scan_market(session, semaphore, market, diagnostics)
             if not signal:
                 return
-            confirmed_at = time.monotonic()
             key = f"{market.coin}:{signal['side']}:{signal['candle']}"
             if key in state or key in seen:
                 return
             seen.add(key)
             candidates += 1
             try:
-                print(f"Alert attempt market={market.coin} confirmation_wait_s={time.monotonic() - confirmed_at:.3f}", flush=True)
+                print(f"Alert attempt market={market.coin} candle_close_to_attempt_s={time.time() - signal['candle'] / 1000 - 900:.3f}", flush=True)
                 if not await send_push(session, market, signal):
                     return
                 sent += 1
@@ -523,6 +532,8 @@ async def run_cycle() -> None:
 
 async def main() -> None:
     while True:
+        started = time.monotonic()
+        print(f"Scan started unix_s={time.time():.3f}", flush=True)
         try:
             await run_cycle()
         except Exception as error:
@@ -531,9 +542,7 @@ async def main() -> None:
                 raise
         if RUN_ONCE:
             return
-        now = time.time()
-        next_run = (math.floor(now / 60) + 1) * 60 + 1
-        await asyncio.sleep(max(0, next_run - now))
+        await asyncio.sleep(max(0, 60 - (time.monotonic() - started)))
 
 
 if __name__ == "__main__":
