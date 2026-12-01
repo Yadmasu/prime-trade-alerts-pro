@@ -3180,93 +3180,40 @@ function renderConfirmed(
 
   `;
 
-}async function validatePrice(
-  info,
-  signal,
-  candles15
-){
-
-  if(info.kind !== 'perp'){
-    return false;
+}async function validatePrice(info, signal, candles15){
+  if(info.kind !== 'perp' || !['LONG','SHORT'].includes(signal.side)) return false;
+  const start=Number(signal.candle)+900000, now=Date.now();
+  if(!Number.isFinite(start)||now<start||now-start>1800000||
+     ![signal.entry,signal.stop,signal.tp1].every(Number.isFinite)) return false;
+  // Match the scanner's fail-closed history gate, including the current minute.
+  const raw=await api({type:'candleSnapshot',req:{coin:info.coin,interval:'1m',startTime:start,endTime:now}});
+  if(!Array.isArray(raw)) return false;
+  const seen=new Set();
+  for(const bar of raw){
+    const t=Number(bar.t),low=Number(bar.l),high=Number(bar.h);
+    if(t<start||t>now) continue;
+    if(!Number.isFinite(t)||!Number.isFinite(low)||!Number.isFinite(high)||!(0<low&&low<=high)) return false;
+    if(signal.side==='LONG' ? high>=signal.tp1||low<=signal.stop : low<=signal.tp1||high>=signal.stop) return false;
+    seen.add(t);
   }
-
-  const body = {
-    type:'metaAndAssetCtxs'
-  };
-
-  if(info.dex){
-    body.dex = info.dex;
-  }
-
-  const data = await api(body);
-
-  if(
-    !Array.isArray(data) ||
-    data.length < 2
-  ){
-    return false;
-  }
-
-  const index =
-    (data[0].universe || [])
-      .findIndex(
-        item =>
-          item.name === info.asset
-      );
-
-  if(index < 0){
-    return false;
-  }
-
-  const context =
-    data[1][index] || {};
-
-  const middle =
-    Number(context.midPx);
-
-  const mark =
-    Number(context.markPx);
-
-  const current =
-    Number.isFinite(middle) &&
-    middle > 0
-      ? middle
-      : mark;
-
-  if(
-    !Number.isFinite(current) ||
-    current <= 0
-  ){
-    return false;
-  }
-
-  const averageRange =
-    atr(candles15);
-
-  if(
-    !Number.isFinite(averageRange) ||
-    averageRange <= 0
-  ){
-    return false;
-  }
-
-  const drift =
-    Math.min(
-      signal.entry*0.005,
-      averageRange*0.35
-    );
-
-  return(
-    Math.abs(
-      current-signal.entry
-    ) <= drift &&
-    (
-      signal.side === 'LONG'
-        ? current > signal.stop
-        : current < signal.stop
-    )
-  );
-
+  for(let t=start;t<=now;t+=60000) if(!seen.has(t)) return false;
+  const body={type:'metaAndAssetCtxs'};
+  if(info.dex) body.dex=info.dex;
+  const data=await api(body);
+  if(!Array.isArray(data)||data.length<2) return false;
+  const index=(data[0].universe||[]).findIndex(item=>item.name===info.asset&&!item.isDelisted);
+  if(index<0) return false;
+  const context=data[1][index]||{},middle=Number(context.midPx),mark=Number(context.markPx);
+  const current=Number.isFinite(middle)&&middle>0?middle:mark;
+  const notional=Number(context.dayNtlVlm),averageRange=atr(candles15);
+  const age=Date.now()-start;
+  // If a minute rolled over while fetching the live quote, coverage is no longer complete.
+  if(Math.floor(Date.now()/60000)!==Math.floor(now/60000)) return false;
+  if(!Number.isFinite(current)||current<=0||!Number.isFinite(notional)||notional<MIN_24H_NOTIONAL||
+     !Number.isFinite(averageRange)||averageRange<=0||age<0||age>1800000) return false;
+  const drift=Math.min(signal.entry*.005,averageRange*.35);
+  return Math.abs(current-signal.entry)<=drift&&
+    (signal.side==='LONG'?signal.stop<current&&current<signal.tp1:signal.tp1<current&&current<signal.stop);
 }
 
 function drawCanvasChart(
