@@ -100,9 +100,9 @@ class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fresh_price_and_rejections(self):
         market = scanner.Market("TEST", 2000000, 100, 2)
-        signal = {"side":"LONG","entry":100,"stop":98,"max_drift":0.5,"candle":1000000}
+        signal = {"side":"LONG","entry":100,"stop":98,"tp1":100.4,"max_drift":0.5,"candle":1000000}
         for px, notional, now, expected in [
-            (100,2000000,1901,True), (101,2000000,1901,False),
+            (100,2000000,1901,True), (100.4,2000000,1901,False), (101,2000000,1901,False),
             (100,500000,1901,False), (100,2000000,1800,False),
             (100,2000000,4000,False),
         ]:
@@ -113,3 +113,4 @@ class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

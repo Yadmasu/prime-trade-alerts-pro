@@ -2,6 +2,7 @@
 """YOYO 24/7 confirmed-signal scanner for Hyperliquid perpetual markets."""
 from __future__ import annotations
 
+import fcntl
 import asyncio
 import json
 import math
@@ -470,7 +471,8 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             and math.isfinite(notional) and notional >= MIN_24H_NOTIONAL
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
             and abs(current - signal["entry"]) <= signal["max_drift"]
-            and (current > signal["stop"] if signal["side"] == "LONG" else current < signal["stop"])
+            and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
+                 else signal["tp1"] < current < signal["stop"])
         )
     except Exception as error:
         print(f"Pre-send validation unavailable market={market.coin} error={type(error).__name__}", flush=True)
@@ -534,4 +536,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    with STATE_FILE.with_name(STATE_FILE.name + ".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Scanner already active for this state file", flush=True)
+        else:
+            asyncio.run(main())
+
