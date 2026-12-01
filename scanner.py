@@ -8,6 +8,7 @@ import asyncio
 import json
 import math
 import os
+import sqlite3
 import time
 import uuid
 from datetime import datetime, timezone
@@ -32,15 +33,59 @@ _next_request = 0.0
 _request_lock = asyncio.Lock()
 
 
-async def pace_request():
+# Configure the same absolute, local SQLite path for workers sharing an egress IP.
+RATE_DB = os.getenv("HL_RATE_DB") or str(STATE_FILE.resolve().with_name("hl-rate.sqlite3"))
+
+
+def request_weight(body):
+    if body["type"] != "candleSnapshot":
+        return 20
+    req = body["req"]
+    duration = {"1m": 60_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[req["interval"]]
+    count = min(5000, 1 + req["endTime"] // duration - req["startTime"] // duration)
+    return 20 + math.ceil(max(0, count) / 60)
+
+
+def reserve_budget(weight, cooldown=0):
+    """Atomically account for a rolling minute across cooperating VPS workers."""
+    db = sqlite3.connect(RATE_DB, timeout=10)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS reservations (expires REAL, weight INTEGER)")
+            now = time.time()
+            db.execute("DELETE FROM reservations WHERE expires <= ?", (now,))
+            if cooldown:
+                db.execute("INSERT INTO reservations VALUES (?, 0)", (now + cooldown,))
+                return 0
+            blocked = db.execute("SELECT MAX(expires) FROM reservations WHERE weight=0").fetchone()[0]
+            if blocked:
+                return blocked - now
+            rows = db.execute("SELECT expires, weight FROM reservations ORDER BY expires").fetchall()
+            excess = weight + sum(w for _, w in rows) - 1200
+            if excess > 0:
+                for expires, reserved in rows:
+                    excess -= reserved
+                    if excess <= 0:
+                        return expires - now
+            db.execute("INSERT INTO reservations VALUES (?, ?)", (now + 60, weight))
+            return 0
+    finally:
+        db.close()
+
+
+async def pace_request(weight):
     global _next_request
     async with _request_lock:
         await asyncio.sleep(max(0.0, _next_request - time.monotonic()))
+        while (delay := await asyncio.to_thread(reserve_budget, weight)) > 0:
+            await asyncio.sleep(delay)
         _next_request = time.monotonic() + REQUEST_SPACING
 
 
 async def extend_cooldown(seconds):
     global _next_request
+    await asyncio.to_thread(reserve_budget, 0, seconds)
     async with _request_lock:
         _next_request = max(_next_request, time.monotonic() + seconds)
 MIN_VOLUME_RATIO = max(1.5, float(os.getenv("MIN_VOLUME_RATIO", "1.5")))
@@ -100,13 +145,11 @@ async def post(session: aiohttp.ClientSession, body: dict) -> object:
 
     for attempt in range(4):
         try:
-            await pace_request()
+            await pace_request(request_weight(body))
             async with session.post(HL_API, json=body, timeout=20) as response:
                 if response.status == 429:
                     print(f"Hyperliquid HTTP 429 request={body.get('type')} attempt={attempt + 1}", flush=True)
                 if response.status in (429, 500, 502, 503, 504):
-                    if attempt == 3:
-                        response.raise_for_status()
                     header = response.headers.get("Retry-After", "")
                     try:
                         wait = float(header)
@@ -120,6 +163,8 @@ async def post(session: aiohttp.ClientSession, body: dict) -> object:
                     if response.status == 429:
                         wait = max(30.0, wait)
                         await extend_cooldown(wait)
+                    if attempt == 3:
+                        response.raise_for_status()
                     await asyncio.sleep(max(0.0, wait))
                     continue
                 response.raise_for_status()
@@ -557,18 +602,16 @@ async def untouched_since_confirmation(session, market, signal):
         elif low <= signal["tp1"] or high >= signal["stop"]:
             return False
         seen.add(stamp)
-    return all(t in seen for t in range(start, now + 1, 60_000))
+    received = int(time.time() * 1000)
+    return (0 <= received - start <= MAX_SIGNAL_AGE * 1000
+            and received // 60_000 == now // 60_000
+            and all(t in seen for t in range(start, received + 1, 60_000)))
 
 
 async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
     """Fail closed on stale or unverifiable prices immediately before sending."""
     try:
-        if not await untouched_since_confirmation(session, market, signal):
-            return False
         dex = market.coin.split(":", 1)[0] if ":" in market.coin else ""
-        request = {"type": "metaAndAssetCtxs"}
-        if dex:
-            request["dex"] = dex
         data = await metadata(session, dex)
         universe = data[0]["universe"]
         index = next(i for i, asset in enumerate(universe)
@@ -578,7 +621,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
         current = float(context.get("midPx") or context.get("markPx") or 0)
         notional = float(context.get("dayNtlVlm") or 0)
         age = time.time() * 1000 - (signal["candle"] + 900_000)
-        return (
+        eligible = (
             0 <= age <= MAX_SIGNAL_AGE * 1000
             and math.isfinite(current) and current > 0
             and math.isfinite(notional) and notional >= MIN_24H_NOTIONAL
@@ -587,6 +630,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
                  else signal["tp1"] < current < signal["stop"])
         )
+        return eligible and await untouched_since_confirmation(session, market, signal)
     except Exception as error:
         print(f"Pre-send validation unavailable market={market.coin} error={type(error).__name__}", flush=True)
         return False
