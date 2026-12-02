@@ -637,6 +637,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
 
 
 async def run_cycle() -> None:
+    cycle_start = time.monotonic()
     connector = aiohttp.TCPConnector(limit=SCAN_CONCURRENCY)
     async with aiohttp.ClientSession(connector=connector, trust_env=True) as session:
         markets = await discover_markets(session)
@@ -645,7 +646,6 @@ async def run_cycle() -> None:
         print(f"Scanning {len(markets)} liquid perpetual markets", flush=True)
         semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
         diagnostics = Counter()
-        cycle_start = time.monotonic()
         state = load_state()
         now = int(time.time())
         state = {key: value for key, value in state.items() if now - int(value) < 14 * 86_400}
