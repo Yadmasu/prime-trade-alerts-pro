@@ -1481,7 +1481,17 @@ function storedList(key){
   }
 }
 
+const crossFavorites=['xyz:SP500','xyz:EUR','xyz:GBP','xyz:JPY','BTC','xyz:XYZ100','xyz:GOLD','xyz:SILVER','ETH'];
 let watchlist=new Set(storedList(WATCHLIST_KEY));
+try{
+  if(!localStorage.getItem('yoyo-cross-favorites-v1')){
+    for(const id of crossFavorites)watchlist.add(id);
+    localStorage.setItem(WATCHLIST_KEY,JSON.stringify([...watchlist]));
+    localStorage.setItem('yoyo-cross-favorites-v1','1');
+  }
+}catch{
+  for(const id of crossFavorites)watchlist.add(id);
+}
 
 const fmt=number=>{
   if(!Number.isFinite(number))return'—';
