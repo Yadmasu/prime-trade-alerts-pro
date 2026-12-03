@@ -16,6 +16,22 @@ def candles(count, minutes, rising=True):
 
 
 class MarketDiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_directory_timeout_rechecks_known_dex_with_fresh_metadata(self):
+        metadata = [{"universe": [{"name": "TEST", "szDecimals": 2}]},
+                    [{"midPx": "100", "dayNtlVlm": "2000000"}]]
+        responses = [[None, {"name": "xyz"}], metadata, metadata, TimeoutError(), metadata, metadata]
+        with patch("scanner._known_dexes", ("",)), patch("scanner.post", side_effect=responses):
+            await scanner.discover_markets(None)
+            markets = await scanner.discover_markets(None)
+        self.assertEqual([market.coin for market in markets], ["TEST", "xyz:TEST"])
+
+    async def test_cooldown_does_not_wait_behind_a_paced_request(self):
+        import asyncio
+        with patch("scanner._request_lock", asyncio.Lock()), patch("scanner.reserve_budget") as reserve:
+            async with scanner._request_lock:
+                await asyncio.wait_for(scanner.extend_cooldown(30), timeout=1)
+            reserve.assert_called_once_with(0, 30)
+
     async def test_null_default_marker_preserves_named_dexes(self):
         metadata = [{"universe": [{"name": "TEST", "szDecimals": 2}]},
                     [{"midPx": "100", "dayNtlVlm": "2000000"}]]

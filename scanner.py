@@ -84,10 +84,8 @@ async def pace_request(weight):
 
 
 async def extend_cooldown(seconds):
-    global _next_request
+    # Every request already consults this shared deadline before reserving weight.
     await asyncio.to_thread(reserve_budget, 0, seconds)
-    async with _request_lock:
-        _next_request = max(_next_request, time.monotonic() + seconds)
 MIN_VOLUME_RATIO = max(1.5, float(os.getenv("MIN_VOLUME_RATIO", "1.5")))
 MIN_24H_NOTIONAL = float(os.getenv("MIN_24H_NOTIONAL", "1000000"))
 MAX_SIGNAL_AGE = int(os.getenv("MAX_SIGNAL_AGE_SECONDS", "1800"))
@@ -165,7 +163,8 @@ async def post(session: aiohttp.ClientSession, body: dict) -> object:
                         await extend_cooldown(wait)
                     if attempt == 3:
                         response.raise_for_status()
-                    await asyncio.sleep(max(0.0, wait))
+                    if response.status != 429:
+                        await asyncio.sleep(max(0.0, wait))
                     continue
                 response.raise_for_status()
                 return await response.json()
@@ -195,11 +194,17 @@ async def metadata(session, dex=""):
     return await asyncio.shield(task)
 
 
+_known_dexes = ("",)
+
+
 async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
+    global _known_dexes
     dexes = [""]
     try:
         rows = await post(session, {"type": "perpDexs"})
-        for row in rows or []:
+        if not isinstance(rows, list):
+            raise ValueError("Invalid DEX directory")
+        for row in rows:
             if isinstance(row, dict):
                 name = row.get("name")
             elif isinstance(row, list) and row:
@@ -210,17 +215,17 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
                 continue
             if isinstance(name, str) and name and name != "default" and name not in dexes:
                 dexes.append(name)
-    except Exception:
-        pass
+        _known_dexes = tuple(dexes)
+    except Exception as error:
+        dexes = list(_known_dexes)
+        print(f"DEX directory unavailable error={type(error).__name__} retrying_known={len(dexes)}", flush=True)
 
     markets: list[Market] = []
     for dex in dexes:
-        body = {"type": "metaAndAssetCtxs"}
-        if dex:
-            body["dex"] = dex
         try:
             data = await metadata(session, dex)
-        except Exception:
+        except Exception as error:
+            print(f"DEX scan incomplete dex={dex or 'default'} error={type(error).__name__}", flush=True)
             continue
         universe = (data[0] or {}).get("universe", [])
         contexts = data[1] or []
