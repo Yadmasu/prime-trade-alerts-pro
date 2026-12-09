@@ -679,6 +679,37 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
 _dry_seen = {}
 
 
+def has_current_history(market, interval, days):
+    duration = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[interval]
+    rows = _history_cache.get((market.coin, interval, days))
+    boundary = int(time.time() * 1000) // duration * duration
+    return bool(rows and rows[-1]["t"] == boundary - duration)
+
+
+_warm_cursor = 0
+
+
+async def warm_trend_history(session, markets):
+    global _warm_cursor
+    # Use spare time between confirmation candles; never hold up the next scan.
+    if RUN_ONCE or int(time.time()) % 900 < 60:
+        return
+    budget = min(20, 55 - time.time() % 60)
+    if budget < 3:
+        return
+    offset = _warm_cursor % max(len(markets), 1)
+    ordered = markets[offset:] + markets[:offset]
+    _warm_cursor = offset + 5
+    missing = [(m, interval, days) for m in ordered for interval, days in (("1h", 17), ("4h", 45))
+               if not has_current_history(m, interval, days)]
+    try:
+        async with asyncio.timeout(budget):
+            for market, interval, days in missing[:10]:
+                await candles(session, market.coin, interval, days)
+    except (TimeoutError, aiohttp.ClientError):
+        return
+
+
 async def run_cycle() -> None:
     _cache_stats.clear()
     cycle_start = time.monotonic()
@@ -721,11 +752,17 @@ async def run_cycle() -> None:
             except Exception as error:
                 print(f"Alert delivery failed market={market.coin} error={type(error).__name__}", flush=True)
 
+        # Ready stream-backed markets must not queue behind historical REST recovery.
+        markets.sort(key=lambda m: (not has_current_history(m, "15m", 13),
+                                    not has_current_history(m, "1h", 17),
+                                    not has_current_history(m, "4h", 45)))
         await asyncio.gather(*(scan_and_dispatch(market) for market in markets))
         print(f"Candle cache {dict(_cache_stats)}", flush=True)
         print(f"Scan duration_s={time.monotonic() - cycle_start:.3f}", flush=True)
         print(f"Scan gate breakdown (first failed gate): {json.dumps(dict(diagnostics), sort_keys=True)}", flush=True)
         print(f"Confirmed fresh signal candidates: {candidates} accepted={sent}", flush=True)
+        if _history_cache:
+            await warm_trend_history(session, markets)
 
 
 async def scan_loop() -> None:
