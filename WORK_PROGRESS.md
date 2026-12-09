@@ -221,3 +221,18 @@ Vultr console subsequently authenticated. YOYO-BOTS was running. Ubuntu systemd 
 ### December 9, 11:38 ET Railway and Vultr checkpoint
 
 All three Railway services reported one running replica, zero pending changes and forced dry run. Bot 1 scanned six markets about once a minute from 11:33 to 11:38 ET. All six were rejected by the stale 15m gate in each observed scan. Bot 2 deployment 956cd575 scanned 140 markets in 8.615 seconds with 158 closed-bar cache hits and zero confirmed candidates at 11:38 ET. Bot 3 scanned 56 markets in 3.5 seconds with all 11 priority symbols listed and zero alerts. No notification receipt or production chart was available. The Vultr console showed active PRIME and whale-chart timers. Live cutover remains blocked pending restoration of the original service-specific notification settings and verified retirement of overlapping senders.
+
+
+### December 9, 2026 — production evidence through 11:48 ET
+
+Railway access PASS. Production has one live replica and one /data volume per worker, zero staged changes, no shared variables and only Railway-provided variable names on each service. All three effective start commands explicitly enforce dry run. No production notification was sent by this audit.
+
+| Worker | Deployment | Observed evidence |
+| --- | --- | --- |
+| Monday Range | dd33ec57-2bf8-48a5-9b45-87ada3a51ffe | Six markets. 11:45 ET close evaluated five low-volume markets and one unconfirmed setup, zero errors. Application scan starts 11:47:22 and 11:48:22. Earlier missing minute remains unaccounted for. |
+| PRIME | a5a06138-085d-4fae-a663-f2b2cd5b6ee6 | 11:47 and 11:48 ET starts exactly 60 seconds apart. Latest cycle scanned 141 markets in 8.630s with 151 closed-bar cache hits and zero accepted candidates. |
+| Smart Whale | c9365a91-e5d7-4f0b-8f5b-fb48d0a8b99d | All 11 priority markets listed. Latest scan 56 markets, 3.7s, zero alerts. 251 logged scans, max 56.8s, zero logged HTTP 429s in this sample. |
+
+Offline branch-source verification: PRIME scanner suite passed 12/12 including both entry directions, fresh price, TP1/stop and minute history, independent dispatch and deduplication. Monday Range rendered a 1600 x 896 PNG with matching stop and three target labels. Whale rendered 1650 x 1155 LONG and SHORT charts with matching level labels and blocked a historical TP1 touch on both fixture sides. Whale source checks EMA9/21, anchored VWAP, NY opening range, trend and quality. These are controlled tests. No genuine confirmed entry, provider receipt, iPhone receipt, live post-confirmation latency or matching production chart was observed.
+
+Vultr access PASS for the authenticated YOYO-BOTS console. Fresh systemctl is-active returned active for yoyo-prime.timer and yoyo-whale-chart.timer. Neither timer was disabled. The original credentials were not printed, copied to GitHub or replaced. Live cutover BLOCKED pending a protected, production-scoped Railway authorization on the VPS to transfer sender settings, verification of all original destinations and overlapping senders, and controlled live delivery tests. No Early Coin Finder changes.
