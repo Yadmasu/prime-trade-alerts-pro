@@ -205,3 +205,13 @@ Production project `d8d8ab0f-92e4-4ba2-954b-bd6c6ba17606`, environment `083eae86
 - Bot 2 restarted from its volume in deployment d772d2f2-726b-451a-bafe-43e55fb692ec. Its first scan took 10.101 seconds with 151 disk loads, 150 closed-bar hits and two REST history requests. At the 22:30 close, the full scan took 78.595 seconds with 62 REST history requests and zero candidates. The 60-second all-market check failed in that cycle. Revision 0bfa2eb gives already-current markets first access and prefetches higher-timeframe candles with a bounded budget during spare time. Repository suite passed 12/12. Live push latency and delivery remain unverified.
 - Latest Bot 3 revision 6c0d5ce completed the 22:30 close scan in 53.6 seconds. It evaluated 15 markets including all 11 eligible priority symbols, deferred 41 optional rotation markets, then started the next scan at 22:31. There was no HTTP 429, alert, or Telegram receipt in the observed rollover logs.
 - The named scanner workflows on the three GitHub default branches are manual-dispatch only. Vultr processes and restart paths remain unverified. Service credentials and original destinations must be restored through protected configuration before live use.
+
+
+### December 9, 2026 production audit, through 11:26 ET
+
+Railway reports SUCCESS for all three deployments, one replica per service, and dedicated /data volumes. Every live start command forces DRY_RUN=true. The service variable inventories contain Railway-provided names only and the project has no shared variables.
+
+- Bot 1 dd33ec57: 251 six-market completions in the retrieved sample, zero logged market errors. Application start times at 07:27:21 and 07:29:21 ET are 120 seconds apart. A second bounded log query returned no 07:28 entry. Continuous 60-second coverage is unproven. Cause of the missing minute is unknown.
+- Bot 2 34c9f783: 84 logged scan durations, maximum 40.830 seconds, latest 8.734 seconds with 141 markets and 159 closed-bar cache hits. No positive candidate/acceptance in sample. Live delivery latency and iPhone receipt unmeasured.
+- Bot 3 c9365a91: 251 logged scan durations, maximum 56.8 seconds, latest 3.5 seconds for 56 markets. All 11 priority symbols listed. No HTTP 429 message or positive alert count in sample. Production chart and Telegram receipt unverified.
+- Cutover remains blocked on verification of old Vultr senders and restart paths, and restoration of original per-service protected notification settings. No live delivery enabled.
