@@ -246,6 +246,7 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
 
 
 _history_cache = {}
+_stream_dirty = set()
 _cache_stats = Counter()
 CACHE_DB = STATE_FILE.resolve().with_name("prime-candles.sqlite3")
 
@@ -294,6 +295,7 @@ def ingest_candle(item, pending, subscribed, now):
             and history[-1]["t"] == start - 2 * duration):
         cutoff = now - 13 * 86_400_000
         _history_cache[key] = [bar for bar in history if bar["t"] >= cutoff] + [previous]
+        _stream_dirty.add(key)
 
 
 async def stream_candles():
@@ -356,6 +358,10 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
             _history_cache[key] = cached
             _cache_stats["disk_loads"] += 1
     if cached and cached[-1]["t"] == last_closed:
+        if key in _stream_dirty:
+            await asyncio.to_thread(disk_history, key, cached)
+            if _history_cache.get(key) is cached:
+                _stream_dirty.discard(key)
         _cache_stats["closed_bar_hits"] += 1
         return cached
     _cache_stats["REST_history_requests"] += 1
