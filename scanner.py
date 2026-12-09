@@ -23,6 +23,7 @@ HL_API = "https://api.hyperliquid.xyz/info"
 ONESIGNAL_API = "https://api.onesignal.com/notifications"
 APP_URL = "https://yadmasu.github.io/prime-trade-alerts-pro/"
 APP_ID = os.getenv("ONESIGNAL_APP_ID", "79e44e90-939e-4b66-ab64-4012c91d044a")
+IPHONE_SUBSCRIPTION_ID = os.getenv("ONESIGNAL_SUBSCRIPTION_ID", "").strip()
 REST_KEY = os.getenv("ONESIGNAL_REST_API_KEY", "")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHATS = [c.strip() for c in os.getenv("TELEGRAM_CHAT_IDS", os.getenv("TELEGRAM_CHAT_ID", "")).split(",") if c.strip()]
@@ -539,14 +540,14 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
             return False
         print(title, body, flush=True)
         return True
-    if not REST_KEY:
-        print("Push delivery unavailable: OneSignal REST key not configured", flush=True)
+    if not REST_KEY or not IPHONE_SUBSCRIPTION_ID:
+        print("Push delivery unavailable: configure the original iPhone subscription and REST key", flush=True)
         return False
     headers = {"Authorization": f"Key {REST_KEY}", "Content-Type": "application/json"}
     payload = {
         "app_id": APP_ID,
         "target_channel": "push",
-        "included_segments": ["Total Subscriptions"],
+        "include_subscription_ids": [IPHONE_SUBSCRIPTION_ID],
         "idempotency_key": str(uuid.UUID(signal["chart_id"], version=4)),
         "headings": {"en": title},
         "contents": {"en": body},
