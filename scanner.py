@@ -11,6 +11,7 @@ import os
 import sqlite3
 import time
 import uuid
+import zlib
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from dataclasses import dataclass
@@ -245,6 +246,21 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
 
 
 _history_cache = {}
+_cache_stats = Counter()
+CACHE_DB = STATE_FILE.resolve().with_name("prime-candles.sqlite3")
+
+
+def disk_history(key, rows=None):
+    """Keep a bounded snapshot per market/timeframe across container restarts."""
+    with sqlite3.connect(CACHE_DB, timeout=10) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS candles (coin TEXT, interval TEXT, days INTEGER, "
+                   "data BLOB, PRIMARY KEY (coin, interval, days))")
+        if rows is None:
+            result = db.execute("SELECT data FROM candles WHERE coin=? AND interval=? AND days=?", key).fetchone()
+            return json.loads(zlib.decompress(result[0])) if result else None
+        data = zlib.compress(json.dumps(rows, separators=(",", ":")).encode(), level=1)
+        db.execute("INSERT OR REPLACE INTO candles VALUES (?,?,?,?)", (*key, data))
+
 
 
 _stream_markets = set()
@@ -334,8 +350,15 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
     last_closed = now // duration * duration - duration
     key = (coin, interval, days)
     cached = _history_cache.get(key)
+    if cached is None:
+        cached = await asyncio.to_thread(disk_history, key)
+        if cached:
+            _history_cache[key] = cached
+            _cache_stats["disk_loads"] += 1
     if cached and cached[-1]["t"] == last_closed:
+        _cache_stats["closed_bar_hits"] += 1
         return cached
+    _cache_stats["REST_history_requests"] += 1
     history_start = now - days * 86_400_000
     fetch_start = max(history_start, cached[-1]["t"]) if cached else history_start
     raw = await post(session, {
@@ -356,6 +379,7 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
     rows = sorted(unique.values(), key=lambda row: row["t"])
     if rows and rows[-1]["t"] == last_closed:
         _history_cache[key] = rows
+        await asyncio.to_thread(disk_history, key, rows)
     return rows
 
 
@@ -650,6 +674,7 @@ _dry_seen = {}
 
 
 async def run_cycle() -> None:
+    _cache_stats.clear()
     cycle_start = time.monotonic()
     connector = aiohttp.TCPConnector(limit=SCAN_CONCURRENCY)
     async with aiohttp.ClientSession(connector=connector, trust_env=True) as session:
@@ -691,6 +716,7 @@ async def run_cycle() -> None:
                 print(f"Alert delivery failed market={market.coin} error={type(error).__name__}", flush=True)
 
         await asyncio.gather(*(scan_and_dispatch(market) for market in markets))
+        print(f"Candle cache {dict(_cache_stats)}", flush=True)
         print(f"Scan duration_s={time.monotonic() - cycle_start:.3f}", flush=True)
         print(f"Scan gate breakdown (first failed gate): {json.dumps(dict(diagnostics), sort_keys=True)}", flush=True)
         print(f"Confirmed fresh signal candidates: {candidates} accepted={sent}", flush=True)
