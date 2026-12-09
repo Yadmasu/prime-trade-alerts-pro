@@ -2,11 +2,13 @@
 """YOYO 24/7 confirmed-signal scanner for Hyperliquid perpetual markets."""
 from __future__ import annotations
 
+from contextlib import suppress
 import fcntl
 import asyncio
 import json
 import math
 import os
+import sqlite3
 import time
 import uuid
 from datetime import datetime, timezone
@@ -31,20 +33,63 @@ _next_request = 0.0
 _request_lock = asyncio.Lock()
 
 
-async def pace_request():
+# Configure the same absolute, local SQLite path for workers sharing an egress IP.
+RATE_DB = os.getenv("HL_RATE_DB") or str(STATE_FILE.resolve().with_name("hl-rate.sqlite3"))
+
+
+def request_weight(body):
+    if body["type"] != "candleSnapshot":
+        return 20
+    req = body["req"]
+    duration = {"1m": 60_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[req["interval"]]
+    count = min(5000, 1 + req["endTime"] // duration - req["startTime"] // duration)
+    return 20 + math.ceil(max(0, count) / 60)
+
+
+def reserve_budget(weight, cooldown=0):
+    """Atomically account for a rolling minute across cooperating VPS workers."""
+    db = sqlite3.connect(RATE_DB, timeout=10)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS reservations (expires REAL, weight INTEGER)")
+            now = time.time()
+            db.execute("DELETE FROM reservations WHERE expires <= ?", (now,))
+            if cooldown:
+                db.execute("INSERT INTO reservations VALUES (?, 0)", (now + cooldown,))
+                return 0
+            blocked = db.execute("SELECT MAX(expires) FROM reservations WHERE weight=0").fetchone()[0]
+            if blocked:
+                return blocked - now
+            rows = db.execute("SELECT expires, weight FROM reservations ORDER BY expires").fetchall()
+            excess = weight + sum(w for _, w in rows) - 1200
+            if excess > 0:
+                for expires, reserved in rows:
+                    excess -= reserved
+                    if excess <= 0:
+                        return expires - now
+            db.execute("INSERT INTO reservations VALUES (?, ?)", (now + 60, weight))
+            return 0
+    finally:
+        db.close()
+
+
+async def pace_request(weight):
     global _next_request
     async with _request_lock:
         await asyncio.sleep(max(0.0, _next_request - time.monotonic()))
+        while (delay := await asyncio.to_thread(reserve_budget, weight)) > 0:
+            await asyncio.sleep(delay)
         _next_request = time.monotonic() + REQUEST_SPACING
 
 
 async def extend_cooldown(seconds):
-    global _next_request
-    async with _request_lock:
-        _next_request = max(_next_request, time.monotonic() + seconds)
+    # Every request already consults this shared deadline before reserving weight.
+    await asyncio.to_thread(reserve_budget, 0, seconds)
 MIN_VOLUME_RATIO = max(1.5, float(os.getenv("MIN_VOLUME_RATIO", "1.5")))
 MIN_24H_NOTIONAL = float(os.getenv("MIN_24H_NOTIONAL", "1000000"))
 MAX_SIGNAL_AGE = int(os.getenv("MAX_SIGNAL_AGE_SECONDS", "1800"))
+DELIVERY_WINDOW = min(60, MAX_SIGNAL_AGE)
 BTC_EXCLUDED = os.getenv("BTC_EXCLUDED", "false").lower() == "true"
 DRY_RUN = os.getenv("DRY_RUN", "true").lower() not in ("false", "0", "no")
 RUN_ONCE = os.getenv("RUN_ONCE", "false").lower() == "true"
@@ -99,13 +144,11 @@ async def post(session: aiohttp.ClientSession, body: dict) -> object:
 
     for attempt in range(4):
         try:
-            await pace_request()
+            await pace_request(request_weight(body))
             async with session.post(HL_API, json=body, timeout=20) as response:
                 if response.status == 429:
                     print(f"Hyperliquid HTTP 429 request={body.get('type')} attempt={attempt + 1}", flush=True)
                 if response.status in (429, 500, 502, 503, 504):
-                    if attempt == 3:
-                        response.raise_for_status()
                     header = response.headers.get("Retry-After", "")
                     try:
                         wait = float(header)
@@ -119,7 +162,10 @@ async def post(session: aiohttp.ClientSession, body: dict) -> object:
                     if response.status == 429:
                         wait = max(30.0, wait)
                         await extend_cooldown(wait)
-                    await asyncio.sleep(max(0.0, wait))
+                    if attempt == 3:
+                        response.raise_for_status()
+                    if response.status != 429:
+                        await asyncio.sleep(max(0.0, wait))
                     continue
                 response.raise_for_status()
                 return await response.json()
@@ -129,11 +175,37 @@ async def post(session: aiohttp.ClientSession, body: dict) -> object:
             await asyncio.sleep(min(60.0, 2 ** (attempt + 1)) + random.uniform(0, 1))
     raise RuntimeError("Hyperliquid request failed")
 
+_metadata_requests = {}
+
+
+async def metadata(session, dex=""):
+    """Share concurrent metadata reads, without reusing completed snapshots."""
+    key = (id(session), dex)
+    task = _metadata_requests.get(key)
+    if task is None or task.done():
+        body = {"type": "metaAndAssetCtxs"}
+        if dex:
+            body["dex"] = dex
+        task = asyncio.create_task(post(session, body))
+        _metadata_requests[key] = task
+        def release(completed):
+            if _metadata_requests.get(key) is completed:
+                _metadata_requests.pop(key, None)
+        task.add_done_callback(release)
+    return await asyncio.shield(task)
+
+
+_known_dexes = ("",)
+
+
 async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
+    global _known_dexes
     dexes = [""]
     try:
         rows = await post(session, {"type": "perpDexs"})
-        for row in rows or []:
+        if not isinstance(rows, list):
+            raise ValueError("Invalid DEX directory")
+        for row in rows:
             if isinstance(row, dict):
                 name = row.get("name")
             elif isinstance(row, list) and row:
@@ -144,17 +216,17 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
                 continue
             if isinstance(name, str) and name and name != "default" and name not in dexes:
                 dexes.append(name)
-    except Exception:
-        pass
+        _known_dexes = tuple(dexes)
+    except Exception as error:
+        dexes = list(_known_dexes)
+        print(f"DEX directory unavailable error={type(error).__name__} retrying_known={len(dexes)}", flush=True)
 
     markets: list[Market] = []
     for dex in dexes:
-        body = {"type": "metaAndAssetCtxs"}
-        if dex:
-            body["dex"] = dex
         try:
-            data = await post(session, body)
-        except Exception:
+            data = await metadata(session, dex)
+        except Exception as error:
+            print(f"DEX scan incomplete dex={dex or 'default'} error={type(error).__name__}", flush=True)
             continue
         universe = (data[0] or {}).get("universe", [])
         contexts = data[1] or []
@@ -174,6 +246,87 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
 _history_cache = {}
 
 
+_stream_markets = set()
+
+
+def ingest_candle(item, pending, subscribed, now):
+    """Promote a streamed 15m bar only after seeing its direct successor."""
+    coin = item.get("s")
+    if coin not in subscribed or item.get("i") != "15m":
+        return
+    duration = 900_000
+    try:
+        start = int(item["t"])
+        row = {key: float(item[key]) for key in ("o", "h", "l", "c", "v")}
+        if (start % duration or start > now or not all(map(math.isfinite, row.values()))
+                or row["l"] <= 0 or row["v"] < 0
+                or row["l"] > min(row["o"], row["c"])
+                or row["h"] < max(row["o"], row["c"])):
+            raise ValueError("invalid candle")
+    except (ValueError, KeyError, TypeError, OverflowError):
+        pending.pop(coin, None)
+        return
+    row["t"] = start
+    previous = pending.get(coin)
+    if previous and start < previous["t"]:
+        return
+    pending[coin] = row
+    key = (coin, "15m", 13)
+    history = _history_cache.get(key)
+    if (history and previous and previous["t"] == start - duration
+            and history[-1]["t"] == start - 2 * duration):
+        cutoff = now - 13 * 86_400_000
+        _history_cache[key] = [bar for bar in history if bar["t"] >= cutoff] + [previous]
+
+
+async def stream_candles():
+    delay = 2
+    async with aiohttp.ClientSession(trust_env=True) as session:
+        while True:
+            if not _stream_markets:
+                await asyncio.sleep(1)
+                continue
+            pending = {}
+            subscribed = set()
+            try:
+                async with session.ws_connect("wss://api.hyperliquid.xyz/ws", heartbeat=20) as ws:
+                    last_message = time.monotonic()
+                    next_sync = 0
+                    while True:
+                        if time.monotonic() >= next_sync:
+                            wanted = set(sorted(_stream_markets)[:1000])
+                            for method, coins in (("unsubscribe", subscribed - wanted),
+                                                  ("subscribe", wanted - subscribed)):
+                                for coin in sorted(coins):
+                                    await ws.send_json({"method": method, "subscription": {
+                                        "type": "candle", "coin": coin, "interval": "15m"}})
+                                    pending.pop(coin, None)
+                                    await asyncio.sleep(.05)
+                            subscribed = wanted
+                            next_sync = time.monotonic() + 5
+                        try:
+                            message = await ws.receive(timeout=5)
+                        except asyncio.TimeoutError:
+                            if time.monotonic() - last_message > 45:
+                                raise
+                            continue
+                        if message.type != aiohttp.WSMsgType.TEXT:
+                            raise ConnectionError("candle stream closed")
+                        event = message.json()
+                        if event.get("channel") == "error":
+                            raise ConnectionError("candle subscription error")
+                        if event.get("channel") == "candle":
+                            data = event["data"]
+                            for item in data if isinstance(data, list) else [data]:
+                                ingest_candle(item, pending, subscribed, int(time.time() * 1000))
+                            last_message = time.monotonic()
+                            delay = 2
+            except (aiohttp.ClientError, OSError, asyncio.TimeoutError, ValueError, KeyError, AttributeError) as error:
+                print(f"Candle stream reconnect error={type(error).__name__} delay_s={delay}", flush=True)
+                await asyncio.sleep(delay)
+                delay = min(60, delay * 2)
+
+
 async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days: int) -> list[dict]:
     now = int(time.time() * 1000)
     duration = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[interval]
@@ -182,16 +335,18 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
     cached = _history_cache.get(key)
     if cached and cached[-1]["t"] == last_closed:
         return cached
+    history_start = now - days * 86_400_000
+    fetch_start = max(history_start, cached[-1]["t"]) if cached else history_start
     raw = await post(session, {
         "type": "candleSnapshot",
         "req": {
             "coin": coin,
             "interval": interval,
-            "startTime": now - days * 86_400_000,
+            "startTime": fetch_start,
             "endTime": now,
         },
     })
-    unique = {}
+    unique = {row["t"]: row for row in cached or [] if row["t"] >= history_start}
     for item in raw or []:
         row = {key: float(item[key]) for key in ("o", "h", "l", "c", "v")}
         row["t"] = int(item["t"])
@@ -286,7 +441,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     if not math.isfinite(average_range) or not math.isfinite(vr) or vr < MIN_VOLUME_RATIO:
         return reject('volume_or_ATR')
     age = time.time() * 1000 - (last["t"] + 900_000)
-    if not 0 <= age <= MAX_SIGNAL_AGE * 1000:
+    if not 0 <= age <= DELIVERY_WINDOW * 1000:
         return reject('stale_candle')
 
     breakout = breaks_structure(rows15, side)
@@ -380,6 +535,8 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
         f"TP3 {fmt(signal['tp3'], market.size_decimals)} | VOL {signal['volume']:.2f}×"
     )
     if DRY_RUN:
+        if not await verify_fresh_signal(session, market, signal):
+            return False
         print(title, body, flush=True)
         return True
     if not REST_KEY:
@@ -453,19 +610,17 @@ async def untouched_since_confirmation(session, market, signal):
         elif low <= signal["tp1"] or high >= signal["stop"]:
             return False
         seen.add(stamp)
-    return all(t in seen for t in range(start, now + 1, 60_000))
+    received = int(time.time() * 1000)
+    return (0 <= received - start <= MAX_SIGNAL_AGE * 1000
+            and received // 60_000 == now // 60_000
+            and all(t in seen for t in range(start, received + 1, 60_000)))
 
 
 async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
     """Fail closed on stale or unverifiable prices immediately before sending."""
     try:
-        if not await untouched_since_confirmation(session, market, signal):
-            return False
         dex = market.coin.split(":", 1)[0] if ":" in market.coin else ""
-        request = {"type": "metaAndAssetCtxs"}
-        if dex:
-            request["dex"] = dex
-        data = await post(session, request)
+        data = await metadata(session, dex)
         universe = data[0]["universe"]
         index = next(i for i, asset in enumerate(universe)
                      if (f"{dex}:{asset['name']}" if dex and ":" not in asset["name"] else asset["name"]) == market.coin
@@ -474,8 +629,8 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
         current = float(context.get("midPx") or context.get("markPx") or 0)
         notional = float(context.get("dayNtlVlm") or 0)
         age = time.time() * 1000 - (signal["candle"] + 900_000)
-        return (
-            0 <= age <= MAX_SIGNAL_AGE * 1000
+        eligible = (
+            0 <= age <= DELIVERY_WINDOW * 1000
             and math.isfinite(current) and current > 0
             and math.isfinite(notional) and notional >= MIN_24H_NOTIONAL
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
@@ -483,20 +638,27 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
                  else signal["tp1"] < current < signal["stop"])
         )
+        return (eligible and await untouched_since_confirmation(session, market, signal)
+                and 0 <= time.time() - signal["candle"] / 1000 - 900 <= DELIVERY_WINDOW)
     except Exception as error:
         print(f"Pre-send validation unavailable market={market.coin} error={type(error).__name__}", flush=True)
         return False
 
 
+_dry_seen = {}
+
+
 async def run_cycle() -> None:
+    cycle_start = time.monotonic()
     connector = aiohttp.TCPConnector(limit=SCAN_CONCURRENCY)
     async with aiohttp.ClientSession(connector=connector, trust_env=True) as session:
         markets = await discover_markets(session)
+        _stream_markets.clear()
+        _stream_markets.update(market.coin for market in markets)
         print(f"Scanning {len(markets)} liquid perpetual markets", flush=True)
         semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
         diagnostics = Counter()
-        cycle_start = time.monotonic()
-        state = load_state()
+        state = load_state() if not DRY_RUN else _dry_seen
         now = int(time.time())
         state = {key: value for key, value in state.items() if now - int(value) < 14 * 86_400}
         seen = set()
@@ -517,8 +679,11 @@ async def run_cycle() -> None:
                 if not await send_push(session, market, signal):
                     return
                 sent += 1
-                if not DRY_RUN:
-                    state[key] = int(time.time())
+                state[key] = int(time.time())
+                if DRY_RUN:
+                    _dry_seen.clear()
+                    _dry_seen.update(state)
+                else:
                     save_state(state)
                     print(f"Accepted market={market.coin} latency_s={time.time() - signal['candle'] / 1000 - 900:.1f}", flush=True)
             except Exception as error:
@@ -530,7 +695,7 @@ async def run_cycle() -> None:
         print(f"Confirmed fresh signal candidates: {candidates} accepted={sent}", flush=True)
 
 
-async def main() -> None:
+async def scan_loop() -> None:
     while True:
         started = time.monotonic()
         print(f"Scan started unix_s={time.time():.3f}", flush=True)
@@ -542,7 +707,20 @@ async def main() -> None:
                 raise
         if RUN_ONCE:
             return
-        await asyncio.sleep(max(0, 60 - (time.monotonic() - started)))
+        await asyncio.sleep(60 - time.time() % 60)
+
+
+async def main() -> None:
+    if RUN_ONCE:
+        await scan_loop()
+        return
+    stream = asyncio.create_task(stream_candles())
+    try:
+        await scan_loop()
+    finally:
+        stream.cancel()
+        with suppress(asyncio.CancelledError):
+            await stream
 
 
 if __name__ == "__main__":
