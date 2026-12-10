@@ -1,0 +1,36 @@
+{
+  "project": "YOYO Trading Bots",
+  "environment": "production",
+  "service": "PRIME TRADE ALERTS PRO",
+  "deployment": "83c59443-cb39-4e21-80b6-488f13c8fb70",
+  "commit": "a4c25eb94ebbe3eee9b0e2eec6ab14a5df715800",
+  "source": {
+    "repo": "Yadmasu/prime-trade-alerts-pro",
+    "branch": "main",
+    "checkSuites": false
+  },
+  "deploy": {
+    "startCommand": "sh -c 'cd /data && exec env DRY_RUN=true RUN_ONCE=false python -u /app/scanner.py'",
+    "useLegacyStacker": false,
+    "ipv6EgressEnabled": false,
+    "runtime": "V2",
+    "multiRegionConfig": {
+      "iad": {
+        "numReplicas": 1
+      }
+    }
+  },
+  "build": {
+    "builder": "RAILPACK",
+    "buildEnvironment": "V3"
+  },
+  "networking": {
+    "privateNetworkEndpoint": "prime-trade-alerts-pro"
+  },
+  "volumeMounts": {
+    "33eb14b0-1401-40e3-b250-b31922537cc6": {
+      "mountPath": "/data"
+    }
+  },
+  "customVariableNames": []
+}
