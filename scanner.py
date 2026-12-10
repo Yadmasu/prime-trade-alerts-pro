@@ -767,8 +767,9 @@ async def run_cycle() -> None:
 
 async def scan_loop() -> None:
     while True:
-        started = time.monotonic()
-        print(f"Scan started unix_s={time.time():.3f}", flush=True)
+        started = time.time()
+        next_minute = (int(started) // 60 + 1) * 60
+        print(f"Scan started unix_s={started:.3f}", flush=True)
         try:
             await run_cycle()
         except Exception as error:
@@ -777,7 +778,7 @@ async def scan_loop() -> None:
                 raise
         if RUN_ONCE:
             return
-        await asyncio.sleep(60 - time.time() % 60)
+        await asyncio.sleep(max(0, next_minute - time.time()))
 
 
 async def main() -> None:
