@@ -428,6 +428,14 @@ def breaks_structure(rows, side):
     return close < min(row["l"] for row in previous)
 
 
+def recent_crosses(ema9_15, ema21_15):
+    cross_up = any(ema9_15[i-1] <= ema21_15[i-1] and ema9_15[i] > ema21_15[i]
+                   for i in range(max(1, len(ema9_15)-8), len(ema9_15)))
+    cross_down = any(ema9_15[i-1] >= ema21_15[i-1] and ema9_15[i] < ema21_15[i]
+                     for i in range(max(1, len(ema9_15)-8), len(ema9_15)))
+    return cross_up, cross_down
+
+
 def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict], diagnostics=None) -> dict | None:
     def reject(reason):
         if diagnostics is not None:
@@ -452,10 +460,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     short_aligned = (ema9_15[-1] < ema21_15[-1] and
                      rows1h[-1]["c"] < ema9_1h[-1] < ema21_1h[-1] and
                      rows4h[-1]["c"] < ema9_4h[-1] < ema21_4h[-1])
-    cross_up = any(ema9_15[i-1] <= ema21_15[i-1] and ema9_15[i] > ema21_15[i]
-                   for i in range(max(1, len(rows15)-8), len(rows15)))
-    cross_down = any(ema9_15[i-1] >= ema21_15[i-1] and ema9_15[i] < ema21_15[i]
-                     for i in range(max(1, len(rows15)-8), len(rows15)))
+    cross_up, cross_down = recent_crosses(ema9_15, ema21_15)
     long_ready = long_aligned and cross_up and last["c"] > anchored_vwap and last["c"] > orh
     short_ready = short_aligned and cross_down and last["c"] < anchored_vwap and last["c"] < orl
     if not (long_ready or short_ready):
@@ -528,6 +533,11 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
             if not (breaks_structure(rows15, "LONG") or breaks_structure(rows15, "SHORT")):
                 if diagnostics is not None:
                     diagnostics['structure_prefilter'] += 1
+                return market, None
+            closes = [row['c'] for row in rows15]
+            if not any(recent_crosses(ema(closes, 9), ema(closes, 21))):
+                if diagnostics is not None:
+                    diagnostics['EMA_cross'] += 1
                 return market, None
             rows1h, rows4h = await asyncio.gather(
                 candles(session, market.coin, "1h", 17),
