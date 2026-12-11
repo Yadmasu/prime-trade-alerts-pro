@@ -76,11 +76,20 @@ def reserve_budget(weight, cooldown=0):
         db.close()
 
 
-async def pace_request(weight):
+class HistoryArrived(Exception):
+    """The stream supplied the requested closed candle while REST was queued."""
+
+
+async def pace_request(weight, history_ready=None):
     global _next_request
     async with _request_lock:
         await asyncio.sleep(max(0.0, _next_request - time.monotonic()))
-        while (delay := await asyncio.to_thread(reserve_budget, weight)) > 0:
+        while True:
+            if history_ready is not None and history_ready():
+                raise HistoryArrived
+            delay = await asyncio.to_thread(reserve_budget, weight)
+            if delay <= 0:
+                break
             await asyncio.sleep(delay)
         _next_request = time.monotonic() + REQUEST_SPACING
 
@@ -138,7 +147,7 @@ def volume_ratio(rows: list[dict]) -> float:
     return rows[-1]["v"] / average if average > 0 else math.nan
 
 
-async def post(session: aiohttp.ClientSession, body: dict) -> object:
+async def post(session: aiohttp.ClientSession, body: dict, history_ready=None) -> object:
     """Retry throttled and transient API requests without relaxing signals."""
     import random
     from datetime import datetime, timezone
@@ -146,7 +155,10 @@ async def post(session: aiohttp.ClientSession, body: dict) -> object:
 
     for attempt in range(4):
         try:
-            await pace_request(request_weight(body))
+            if history_ready is None:
+                await pace_request(request_weight(body))
+            else:
+                await pace_request(request_weight(body), history_ready)
             async with session.post(HL_API, json=body, timeout=20) as response:
                 if response.status == 429:
                     print(f"Hyperliquid HTTP 429 request={body.get('type')} attempt={attempt + 1}", flush=True)
@@ -364,18 +376,26 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
                 _stream_dirty.discard(key)
         _cache_stats["closed_bar_hits"] += 1
         return cached
-    _cache_stats["REST_history_requests"] += 1
     history_start = now - days * 86_400_000
     fetch_start = max(history_start, cached[-1]["t"]) if cached else history_start
-    raw = await post(session, {
-        "type": "candleSnapshot",
-        "req": {
-            "coin": coin,
-            "interval": interval,
-            "startTime": fetch_start,
-            "endTime": now,
-        },
-    })
+    def history_ready():
+        latest = _history_cache.get(key)
+        return latest and latest[-1]["t"] == last_closed
+
+    try:
+        raw = await post(session, {
+            "type": "candleSnapshot",
+            "req": {
+                "coin": coin,
+                "interval": interval,
+                "startTime": fetch_start,
+                "endTime": now,
+            },
+        }, history_ready=history_ready)
+    except HistoryArrived:
+        _cache_stats["stream_queue_hits"] += 1
+        return _history_cache[key]
+    _cache_stats["REST_history_requests"] += 1
     unique = {row["t"]: row for row in cached or [] if row["t"] >= history_start}
     for item in raw or []:
         row = {key: float(item[key]) for key in ("o", "h", "l", "c", "v")}
@@ -702,7 +722,9 @@ _warm_cursor = 0
 async def warm_trend_history(session, markets):
     global _warm_cursor
     # Use spare time between confirmation candles; never hold up the next scan.
-    if RUN_ONCE or int(time.time()) % 900 < 60:
+    quarter_age = int(time.time()) % 900
+    # Reserve the rolling REST budget for the upcoming confirmation candle.
+    if RUN_ONCE or quarter_age < 60 or quarter_age >= 840:
         return
     budget = min(20, 55 - time.time() % 60)
     if budget < 3:
