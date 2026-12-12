@@ -18,7 +18,7 @@ def candles(count, minutes, rising=True):
 class MarketDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_null_default_marker_preserves_named_dexes(self):
         metadata = [{"universe": [{"name": "TEST", "szDecimals": 2}]},
-                    [{"midPx": "100", "dayNtlVlm": "2000000"}]]
+                    [{"openInterest":"5000","midPx": "100", "dayNtlVlm": "2000000"}]]
         with patch("scanner.post", side_effect=[[None, {"name": "xyz"}], metadata, metadata]) as post:
             markets = await scanner.discover_markets(None)
         self.assertEqual([market.coin for market in markets], ["TEST", "xyz:TEST"])
@@ -43,8 +43,15 @@ class ScannerTests(unittest.TestCase):
                          "h": 100.1, "l": 99.9, "v": 100} for i in range(120)]
                 price = 100 + direction * 2
                 rows[-1].update(c=price, h=max(price, 100.1), l=min(price, 99.9), v=220)
-                signal = scanner.confirmed_signal(rows, candles(100, 60, direction > 0),
-                                                  candles(100, 240, direction > 0))
+                h1, h4 = candles(100,60,direction>0), candles(100,240,direction>0)
+                for series,step in ((h1,3600000),(h4,14400000)):
+                    for i,r in enumerate(series):
+                        r["t"] = (end+900000)//step*step-(len(series)-i)*step
+                self.assertIsNone(scanner.confirmed_signal(rows,h1,h4))
+                for idx,high,low in [(-22,.25,-.1),(-18,.1,-.45),(-14,.45,-.1),(-10,.1,-.25)]:
+                    rows[idx].update(h=100+max(high*direction,low*direction),
+                                     l=100+min(high*direction,low*direction))
+                signal = scanner.confirmed_signal(rows,h1,h4)
                 self.assertIsNotNone(signal)
                 self.assertEqual(signal["side"], side)
                 self.assertEqual((signal["orh"], signal["orl"]), (100.1, 99.9))
@@ -106,7 +113,7 @@ class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
             (100,500000,1901,False), (100,2000000,1800,False),
             (100,2000000,4000,False),
         ]:
-            data = [{"universe":[{"name":"TEST"}]},[{"midPx":str(px),"dayNtlVlm":str(notional)}]]
+            data = [{"universe":[{"name":"TEST"}]},[{"openInterest":"5000","midPx":str(px),"dayNtlVlm":str(notional)}]]
             with patch("scanner.untouched_since_confirmation",return_value=True), patch("scanner.post",return_value=data), patch("scanner.time.time",return_value=now):
                 self.assertEqual(await scanner.verify_fresh_signal(None,market,signal),expected)
 
@@ -144,4 +151,3 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

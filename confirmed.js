@@ -1,6 +1,6 @@
 "use strict";
 const byId = id => document.getElementById(id);
-const colors = {blue:"#83b4ef", teal:"#63cbb0", red:"#f08088", purple:"#b79be9", orange:"#e5a569", muted:"#a7b4c5"};
+const colors = {blue:"#83b4ef", teal:"#63cbb0", red:"#f08088", purple:"#b79be9", orange:"#ffdb48", muted:"#a7b4c5"};
 const period=900000;
 function requireValue(test){if(!test) throw Error("The received signal and its market history could not be verified.");}
 function digestBytes(rows){
@@ -17,9 +17,15 @@ function draw(s,rows){
   requireValue(levels.every(x=>Number.isFinite(x)&&x>0));
   const ordered=[s.stop,s.entry,s.tp1,s.tp2,s.tp3]; if(s.side==="SHORT")ordered.reverse();
   requireValue(["LONG","SHORT"].includes(s.side)&&ordered.every((p,i)=>!i||p>ordered[i-1]));
-  let fast=rows[0].c,slow=fast,vol=0,weighted=0;
+  let vol=0,weighted=0;
+  for(const [key,n] of [["fast",9],["slow",21]]){
+    let value=rows.slice(0,n).reduce((sum,r)=>sum+r.c,0)/n;
+    const alpha=2/(n+1);
+    rows[n-1][key]=value;
+    for(let i=n;i<rows.length;i++)rows[i][key]=value=rows[i].c*alpha+value*(1-alpha);
+  }
   for(const r of rows){
-    fast+=(r.c-fast)*2/10;slow+=(r.c-slow)*2/22;r.fast=fast;r.slow=slow;
+
     if(r.t>=s.anchor){vol+=r.v;weighted+=(r.h+r.l+r.c)/3*r.v;if(vol)r.avwap=weighted/vol;}
   }
   const last=rows.at(-1), opening=rows.filter(r=>r.t>=s.anchor&&r.t<s.anchor+2*period);
@@ -45,6 +51,15 @@ function draw(s,rows){
   });
   for(const [k,c] of [["fast",colors.blue],["slow",colors.orange],["avwap",colors.purple]]){
     item("polyline",{points:bars.flatMap((r,i)=>Number.isFinite(r[k])?[`${x(i)},${y(r[k])}`]:[]).join(" "),fill:"none",stroke:c,"stroke-width":1.4});
+  }
+  for(const [i,label,p] of s.swings||[]){
+    const high=label.endsWith("H");
+    requireValue(["HH","LH","LL","HL","EH","EL"].includes(label)&&bars[i]?.[high?"h":"l"]===p);
+    item("text",{x:x(i),y:y(p)+(high?-7:14),fill:label.startsWith("H")?colors.teal:colors.red,"font-size":compact?9:12,"text-anchor":"middle"},label);
+  }
+  if(Number.isFinite(s.live_price)){
+    byId("pivots").textContent+=" · Quote at alert "+priceText(s.live_price)+" · Quality "+s.quality+"/10";
+    line(left,y(s.live_price),right,y(s.live_price),colors.blue,"1 4");
   }
   const known=bars.findIndex(r=>r.t>=s.anchor+2*period);
   if(known>=0)for(const p of [s.orh,s.orl])line(x(known),y(p),right,y(p),colors.muted,"2 4");

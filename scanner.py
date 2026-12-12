@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import suppress
 import fcntl
+from structure import grade, valid, swings
 import asyncio
 import json
 import math
@@ -250,9 +251,11 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
                 continue
             context = contexts[index] if index < len(contexts) else {}
             coin = f"{dex}:{name}" if dex and ":" not in name else name
-            mid = float(context.get("midPx") or context.get("markPx") or 0)
+            mid = float(context.get("midPx") or 0)
             notional = float(context.get("dayNtlVlm") or 0)
-            if mid > 0 and notional >= MIN_24H_NOTIONAL:
+            oi = mid * float(context.get("openInterest") or 0)
+            if (all(map(math.isfinite, (mid, notional, oi))) and mid > 0
+                    and notional >= max(1e6, MIN_24H_NOTIONAL) and oi >= 100_000):
                 markets.append(Market(coin, notional, mid, int(asset["szDecimals"])))
     return markets
 
@@ -513,6 +516,13 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     if not strong_close:
         return reject('strong_close')
 
+    now = int(time.time()*1000)
+    if not all(valid(rows, step, now) for rows, step in
+               ((rows15, 900000), (rows1h, 3600000), (rows4h, 14400000))):
+        return reject('stale_or_incomplete')
+    score = grade(rows15, side, average_range, abs(ema9_15[-1]-ema21_15[-1]), vr)
+    if score < 8:
+        return reject('market_structure')
     entry = last["c"]
     structure = min(row["l"] for row in rows15[-6:]) if side == "LONG" else max(row["h"] for row in rows15[-6:])
     stop = (
@@ -525,7 +535,8 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
         return reject('stop_risk')
     direction = 1 if side == "LONG" else -1
     return {
-        "side": side,
+        "side": side, "quality": score,
+        "swings": swings(rows15[-48:])[-8:],
         "candle": last["t"],
         "entry": entry,
         "stop": stop,
@@ -558,6 +569,11 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
             if not any(recent_crosses(ema(closes, 9), ema(closes, 21))):
                 if diagnostics is not None:
                     diagnostics['EMA_cross'] += 1
+                return market, None
+            fast, slow = ema(closes, 9), ema(closes, 21)
+            direction = "LONG" if fast[-1] > slow[-1] else "SHORT"
+            if not grade(rows15, direction, atr(rows15), abs(fast[-1]-slow[-1]), volume_ratio(rows15)):
+                if diagnostics is not None: diagnostics["structure_or_spread"] += 1
                 return market, None
             rows1h, rows4h = await asyncio.gather(
                 candles(session, market.coin, "1h", 17),
@@ -617,6 +633,11 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
     for attempt in range(4):
         if not await verify_fresh_signal(session, market, signal):
             return False
+        payload["data"]["live_price"] = signal["live_price"]
+        payload["contents"]["en"] = body + f" | {signal['quality']}/10 | NOW {fmt(signal['live_price'], market.size_decimals)}"
+        payload["ttl"] = int(signal["candle"]/1000 + 900 + DELIVERY_WINDOW - time.time())
+        if payload["ttl"] < 1:
+            return False
         try:
             async with session.post(ONESIGNAL_API, headers=headers, json=payload, timeout=20) as response:
                 if response.status < 300:
@@ -639,7 +660,7 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
 def load_state() -> dict:
     try:
         return json.loads(STATE_FILE.read_text())
-    except Exception:
+    except FileNotFoundError:
         return {}
 
 
@@ -687,18 +708,20 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
                      if (f"{dex}:{asset['name']}" if dex and ":" not in asset["name"] else asset["name"]) == market.coin
                      and not asset.get("isDelisted"))
         context = data[1][index]
-        current = float(context.get("midPx") or context.get("markPx") or 0)
+        current = float(context.get("midPx") or 0)
         notional = float(context.get("dayNtlVlm") or 0)
         age = time.time() * 1000 - (signal["candle"] + 900_000)
         eligible = (
             0 <= age <= DELIVERY_WINDOW * 1000
             and math.isfinite(current) and current > 0
-            and math.isfinite(notional) and notional >= MIN_24H_NOTIONAL
+            and math.isfinite(notional) and notional >= max(1e6, MIN_24H_NOTIONAL)
+            and 100_000 <= current * float(context.get("openInterest") or 0) < math.inf
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
             and abs(current - signal["entry"]) <= signal["max_drift"]
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
                  else signal["tp1"] < current < signal["stop"])
         )
+        signal["live_price"] = current
         return (eligible and await untouched_since_confirmation(session, market, signal)
                 and 0 <= time.time() - signal["candle"] / 1000 - 900 <= DELIVERY_WINDOW)
     except Exception as error:
@@ -740,6 +763,9 @@ async def warm_trend_history(session, markets):
                 await candles(session, market.coin, interval, days)
     except (TimeoutError, aiohttp.ClientError):
         return
+
+
+_recovery = []
 
 
 async def run_cycle() -> None:
@@ -785,10 +811,21 @@ async def run_cycle() -> None:
                 print(f"Alert delivery failed market={market.coin} error={type(error).__name__}", flush=True)
 
         # Ready stream-backed markets must not queue behind historical REST recovery.
+        priority = {coin: i for i, coin in enumerate(_recovery)}
+        markets.sort(key=lambda m: priority.get(m.coin, len(priority)))
         markets.sort(key=lambda m: (not has_current_history(m, "15m", 13),
                                     not has_current_history(m, "1h", 17),
                                     not has_current_history(m, "4h", 45)))
-        await asyncio.gather(*(scan_and_dispatch(market) for market in markets))
+        pending = {m.coin: None for m in markets}
+        async def tracked(m):
+            await scan_and_dispatch(m)
+            pending.pop(m.coin, None)
+        try:
+            await asyncio.gather(*(tracked(m) for m in markets))
+        finally:
+            _recovery[:] = pending
+            if pending:
+                print(f"Incomplete markets={len(pending)} eligible={len(markets)}", flush=True)
         print(f"Candle cache {dict(_cache_stats)}", flush=True)
         print(f"Scan duration_s={time.monotonic() - cycle_start:.3f}", flush=True)
         print(f"Scan gate breakdown (first failed gate): {json.dumps(dict(diagnostics), sort_keys=True)}", flush=True)
@@ -803,7 +840,10 @@ async def scan_loop() -> None:
         next_minute = (int(started) // 60 + 1) * 60
         print(f"Scan started unix_s={started:.3f}", flush=True)
         try:
-            await run_cycle()
+            async with asyncio.timeout(max(.1, next_minute-time.time()-.25)):
+                await run_cycle()
+        except TimeoutError:
+            print("Partial cycle: scan deadline reached", flush=True)
         except Exception as error:
             print(f"Scan failed: {error}", flush=True)
             if RUN_ONCE:
@@ -834,4 +874,3 @@ if __name__ == "__main__":
             print("Scanner already active for this state file", flush=True)
         else:
             asyncio.run(main())
-
