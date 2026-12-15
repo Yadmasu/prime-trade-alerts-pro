@@ -8,22 +8,25 @@ function digestBytes(rows){
   rows.forEach((r,i)=>["t","o","h","l","c","v"].forEach((k,j)=>view.setFloat64((i*6+j)*8,r[k],false)));
   return buffer;
 }
-function draw(s,rows){
+function draw(s,rows,marketOnly=false){
   const priceText=p=>p.toFixed(Math.max(0,Math.min(6-(s.size_decimals??0),4-Math.floor(Math.log10(p)))));
   const pivots=PrimeChartExtras.supportResistance(rows);
   byId("pivots").textContent=["support","resistance"].map(name=>
     name.toUpperCase()+" "+(Number.isFinite(pivots[name])?priceText(pivots[name]):"—")).join("   ·   ");
   const names=["ENTRY","SL","TP1","TP2","TP3"], levels=[s.entry,s.stop,s.tp1,s.tp2,s.tp3];
+  if(marketOnly) levels.length=0;
+  else {
   requireValue(levels.every(x=>Number.isFinite(x)&&x>0));
   const ordered=[s.stop,s.entry,s.tp1,s.tp2,s.tp3]; if(s.side==="SHORT")ordered.reverse();
   requireValue(["LONG","SHORT"].includes(s.side)&&ordered.every((p,i)=>!i||p>ordered[i-1]));
+  }
   let fast=rows[0].c,slow=fast,vol=0,weighted=0;
   for(const r of rows){
     fast+=(r.c-fast)*2/10;slow+=(r.c-slow)*2/22;r.fast=fast;r.slow=slow;
     if(r.t>=s.anchor){vol+=r.v;weighted+=(r.h+r.l+r.c)/3*r.v;if(vol)r.avwap=weighted/vol;}
   }
   const last=rows.at(-1), opening=rows.filter(r=>r.t>=s.anchor&&r.t<s.anchor+2*period);
-  requireValue(last.c===s.entry && Math.abs(last.avwap-s.anchored_vwap)<=Math.abs(s.anchored_vwap)*1e-9 &&
+  if(!marketOnly)requireValue(last.c===s.entry && Math.abs(last.avwap-s.anchored_vwap)<=Math.abs(s.anchored_vwap)*1e-9 &&
     opening.length===2 && Math.max(...opening.map(r=>r.h))===s.orh && Math.min(...opening.map(r=>r.l))===s.orl);
   const bars=rows.slice(-48), svg=byId("plot"), compact=window.innerWidth<600;
   const W=compact?430:880,H=compact?400:425, left=5,right=compact?242:650, bottom=H-73, top=14;
@@ -33,7 +36,7 @@ function draw(s,rows){
     if(text!==undefined)e.textContent=text;svg.append(e);return e;
   }
   const line=(x1,y1,x2,y2,stroke,dash="")=>item("line",{x1,y1,x2,y2,stroke,"stroke-dasharray":dash});
-  const prices=[...levels,s.orh,s.orl,...bars.flatMap(r=>[r.l,r.h,r.fast,r.slow,r.avwap].filter(Number.isFinite))];
+  const prices=[...levels,...(marketOnly?[]:[s.orh,s.orl]),...bars.flatMap(r=>[r.l,r.h,r.fast,r.slow,r.avwap].filter(Number.isFinite))];
   const lo=Math.min(...prices),hi=Math.max(...prices),span=hi-lo,pad=span*.09;
   const y=p=>bottom-(p-lo+pad)/(span+2*pad)*(bottom-top);
   const dx=(right-left)/bars.length,x=i=>left+(i+.5)*dx,maxV=Math.max(1,...bars.map(r=>r.v));
@@ -47,11 +50,11 @@ function draw(s,rows){
     item("polyline",{points:bars.flatMap((r,i)=>Number.isFinite(r[k])?[`${x(i)},${y(r[k])}`]:[]).join(" "),fill:"none",stroke:c,"stroke-width":1.4});
   }
   const known=bars.findIndex(r=>r.t>=s.anchor+2*period);
-  if(known>=0)for(const p of [s.orh,s.orl])line(x(known),y(p),right,y(p),colors.muted,"2 4");
+  if(!marketOnly&&known>=0)for(const p of [s.orh,s.orl])line(x(known),y(p),right,y(p),colors.muted,"2 4");
   const labels=levels.map((p,i)=>({p,py:y(p),name:names[i],c:i===0?colors.blue:i===1?colors.red:colors.teal})).sort((a,b)=>a.py-b.py);
   labels.forEach((a,i)=>a.ty=Math.max(a.py,i?labels[i-1].ty+24:top));
-  labels.at(-1).ty=Math.min(bottom,labels.at(-1).ty);
-  for(let i=3;i>=0;i--)labels[i].ty=Math.min(labels[i].ty,labels[i+1].ty-24);
+  if(labels.length)labels.at(-1).ty=Math.min(bottom,labels.at(-1).ty);
+  for(let i=labels.length-2;i>=0;i--)labels[i].ty=Math.min(labels[i].ty,labels[i+1].ty-24);
   for(const a of labels){
     line(left,a.py,right,a.py,a.c,"4 5");line(right,a.py,right+9,a.ty,a.c);
     const el=item("text",{x:right+13,y:a.ty+4,fill:a.c,"font-size":compact?13:15},a.name+" "+priceText(a.p));
@@ -118,34 +121,73 @@ async function openSignal(){
   const key=new URL("signal-cache/"+id,location.href);
   const cache=await caches.open("prime-confirmed-v1"), receipt=await cache.match(key.href);
   if(!receipt)throw Error("This device has no saved push for this signal.");
-  const s=await receipt.json();requireValue(s.chart_id===id && Number.isSafeInteger(s.candle)&&s.candle+period<=Date.now());
+  const s=await receipt.json();
+  for(const k of ["first","candle","anchor","entry","stop","tp1","tp2","tp3","orh","orl","anchored_vwap","size_decimals"])if(typeof s[k]==="string"&&/^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(s[k]))s[k]=Number(s[k]);
+  requireValue(s.chart_id===id && Number.isSafeInteger(s.candle)&&s.candle+period<=Date.now());
+  requireValue(typeof s.market==="string"&&s.market.length>0&&s.market.length<=100&&Number.isSafeInteger(s.first)&&s.first<s.candle&&s.candle%period===0);
   const historyKey=new URL("signal-cache/"+id+"/candles",location.href);
-  const saved=await cache.match(historyKey.href);
-  let raw;
+  let saved=await cache.match(historyKey.href), rows, fallback, raw;
+  for(let attempt=0;attempt<2;attempt++){
+  try{
+
   if(saved){raw=await saved.json();}
   else{
     const response=await fetch("https://api.hyperliquid.xyz/info",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({type:"candleSnapshot",req:{coin:s.market,interval:"15m",startTime:s.first,endTime:s.candle+period-1}})});
     if(!response.ok)throw Error("Market history is temporarily unavailable.");raw=await response.json();
   }
   requireValue(Array.isArray(raw));
-  const rows=raw.filter(r=>r.t>=s.first&&r.t<=s.candle).sort((a,b)=>a.t-b.t).map(r=>{
+  rows=raw.filter(r=>r.t>=s.first&&r.t<=s.candle).sort((a,b)=>a.t-b.t).map(r=>{
     requireValue(r.s===s.market&&r.i==="15m"&&r.T===r.t+period-1);
     return Object.fromEntries(["t","o","h","l","c","v"].map(k=>[k,Number(r[k])]));
   });
-  requireValue(rows.length>=21&&rows[0].t===s.first&&rows.at(-1).t===s.candle);
+  requireValue(rows.length>=21&&rows.at(-1).t===s.candle);
   requireValue(rows.every((r,i)=>Object.values(r).every(Number.isFinite)&&r.l>0&&r.l<=Math.min(r.o,r.c)&&r.h>=Math.max(r.o,r.c)&&r.v>=0&&(!i||r.t===rows[i-1].t+period)));
+  fallback=rows;
+  requireValue(rows[0].t===s.first);
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",digestBytes(rows))),n=>n.toString(16).padStart(2,"0")).join("");
   requireValue(hash===s.history_hash);
+  break;
+  }catch(error){
+    if(attempt===0){saved=null;continue;}
+    if(!fallback)throw error;
+    return showMarket(s,fallback);
+  }}
+  try{
   byId("market").textContent=s.market+"  /  15m";byId("side").textContent="CONFIRMED "+s.side;byId("side").className=s.side.toLowerCase();
   byId("time").textContent=new Date(s.candle+period).toISOString().replace("T"," ").slice(0,16)+" UTC";
   for(const [name,color] of [["EMA9",colors.blue],["EMA21",colors.orange],["AVWAP",colors.purple],["ORH / ORL",colors.muted]]){
     const label=document.createElement("span");label.textContent=name;label.style.color=color;byId("legend").append(label);
   }
   document.querySelector("main").hidden=false;
-  draw(s,rows);byId("status").hidden=true;
+  draw(s,rows); }catch(error){return showMarket(s,rows);}
+  byId("status").hidden=true;
   byId("exchange").href="https://app.hyperliquid.xyz/trade/"+encodeURIComponent(s.market);
   prepareSharing(s).catch(()=>{byId("shareStatus").textContent="Chart image export unavailable.";});
   if(!saved)await cache.put(historyKey.href,new Response(JSON.stringify(raw))).catch(()=>{});
   window.addEventListener("resize",()=>draw(s,rows));
 }
-openSignal().catch(e=>{document.querySelector("main").hidden=true;byId("status").hidden=false;byId("status").textContent=e.message;});
+function retryChart(){
+  const button=document.createElement("button");
+  button.textContent="Retry verification";
+  button.style.cssText="display:block;margin-top:12px;padding:10px;font:inherit";
+  button.onclick=()=>location.reload();
+  byId("status").append(button);
+}
+function showMarket(s,rows){
+  const market={market:s.market,anchor:Infinity};
+  const render=()=>draw(market,rows.map(({t,o,h,l,c,v})=>({t,o,h,l,c,v})),true);
+  byId("status").textContent="Historical candles only. Signal unverified. Trade levels hidden.";
+  retryChart();
+  byId("market").textContent=s.market+" / 15m";
+  byId("side").textContent="MARKET HISTORY";
+  byId("side").className="";
+  byId("legend").textContent="EMA9 · EMA21";
+  byId("time").textContent=new Date(s.candle+period).toISOString().slice(0,16).replace("T"," ")+" UTC";
+  byId("plot").setAttribute("aria-label","Historical candles without trade levels");
+  document.querySelectorAll("[data-share]").forEach(b=>b.hidden=true);
+  byId("exchange").href="https://app.hyperliquid.xyz/trade/"+encodeURIComponent(s.market);
+  document.querySelector("main").hidden=false;
+  render();
+  window.addEventListener("resize",render);
+}
+openSignal().catch(e=>{document.querySelector("main").hidden=true;byId("status").hidden=false;byId("status").textContent=e.message;retryChart();});
