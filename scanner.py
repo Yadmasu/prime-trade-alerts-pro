@@ -547,6 +547,14 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
             if len(rows15) < 110:
                 if diagnostics is not None: diagnostics['insufficient_15m_history'] += 1
                 return market, None
+            now_ms = int(time.time() * 1000)
+            close_ms = now_ms // 900_000 * 900_000
+            if rows15[-1]["t"] != close_ms - 900_000:
+                if diagnostics is not None: diagnostics["stale_15m"] += 1
+                return market, None
+            if now_ms - close_ms > DELIVERY_WINDOW * 1000:
+                if diagnostics is not None: diagnostics["awaiting_next_close"] += 1
+                return market, None
             if not volume_ratio(rows15) >= MIN_VOLUME_RATIO:
                 if diagnostics is not None: diagnostics['volume_prefilter'] += 1
                 return market, None
@@ -563,6 +571,13 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
                 candles(session, market.coin, "1h", 17),
                 candles(session, market.coin, "4h", 45),
             )
+            for interval, bars, duration in (("1h", rows1h, 3_600_000), ("4h", rows4h, 14_400_000)):
+                if not bars or bars[-1]["t"] != close_ms // duration * duration - duration:
+                    if diagnostics is not None: diagnostics["stale_" + interval] += 1
+                    return market, None
+            if any(b["t"] - a["t"] != 900_000 for a, b in zip(rows15, rows15[1:])):
+                if diagnostics is not None: diagnostics["incomplete_chart_history"] += 1
+                return market, None
             signal = confirmed_signal(rows15, rows1h, rows4h, diagnostics)
             if signal:
                 import hashlib
@@ -792,7 +807,7 @@ async def run_cycle() -> None:
         print(f"Candle cache {dict(_cache_stats)}", flush=True)
         print(f"Scan duration_s={time.monotonic() - cycle_start:.3f}", flush=True)
         print(f"Scan gate breakdown (first failed gate): {json.dumps(dict(diagnostics), sort_keys=True)}", flush=True)
-        print(f"Confirmed fresh signal candidates: {candidates} accepted={sent}", flush=True)
+        print(f"Confirmed fresh signal candidates: {candidates} {'dry_run_matches' if DRY_RUN else 'accepted'}={sent}", flush=True)
         if _history_cache:
             await warm_trend_history(session, markets)
 
