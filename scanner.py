@@ -252,7 +252,7 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
             coin = f"{dex}:{name}" if dex and ":" not in name else name
             mid = float(context.get("midPx") or context.get("markPx") or 0)
             notional = float(context.get("dayNtlVlm") or 0)
-            if mid > 0 and notional >= MIN_24H_NOTIONAL:
+            if name and math.isfinite(mid) and mid > 0:
                 markets.append(Market(coin, notional, mid, int(asset["szDecimals"])))
     return markets
 
@@ -763,6 +763,8 @@ async def run_cycle() -> None:
     connector = aiohttp.TCPConnector(limit=SCAN_CONCURRENCY)
     async with aiohttp.ClientSession(connector=connector, trust_env=True) as session:
         markets = await discover_markets(session)
+        print(f"Discovered {len(markets)} active markets; ANT={[m.coin for m in markets if m.coin.split(':')[-1].upper() == 'ANT']}", flush=True)
+        markets = [m for m in markets if math.isfinite(m.notional) and m.notional >= MIN_24H_NOTIONAL]
         _stream_markets.clear()
         _stream_markets.update(market.coin for market in markets)
         print(f"Scanning {len(markets)} liquid perpetual markets", flush=True)
