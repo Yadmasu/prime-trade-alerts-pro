@@ -456,6 +456,23 @@ def recent_crosses(ema9_15, ema21_15):
     return cross_up, cross_down
 
 
+def continuation_setup(rows, side, fast, slow, average_range):
+    """Closed-bar breakout retest with aligned EMA and bounded tolerance."""
+    if len(rows) < 10 or not math.isfinite(average_range) or average_range <= 0:
+        return False
+    d = 1 if side == "LONG" else -1
+    if d * (fast[-1] - slow[-1]) <= 0 or d * (slow[-1] - slow[-4]) <= 0:
+        return False
+    key = "h" if d == 1 else "l"
+    level = (max if d == 1 else min)(float(r[key]) for r in rows[-9:-3])
+    previous, last = rows[-2], rows[-1]
+    touched = float(previous["l" if d == 1 else "h"])
+    return (d * (float(rows[-3]["c"]) - level) > 0
+            and abs(touched - level) <= .35 * average_range
+            and d * (float(previous["c"]) - level) >= 0
+            and d * (float(last["c"]) - float(previous[key])) > 0)
+
+
 def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict], diagnostics=None) -> dict | None:
     def reject(reason):
         if diagnostics is not None:
@@ -481,6 +498,9 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
                      rows1h[-1]["c"] < ema9_1h[-1] < ema21_1h[-1] and
                      rows4h[-1]["c"] < ema9_4h[-1] < ema21_4h[-1])
     cross_up, cross_down = recent_crosses(ema9_15, ema21_15)
+    ar = atr(rows15)
+    cross_up = cross_up or continuation_setup(rows15, "LONG", ema9_15, ema21_15, ar)
+    cross_down = cross_down or continuation_setup(rows15, "SHORT", ema9_15, ema21_15, ar)
     long_ready = long_aligned and cross_up and last["c"] > anchored_vwap and last["c"] > orh
     short_ready = short_aligned and cross_down and last["c"] < anchored_vwap and last["c"] < orl
     if not (long_ready or short_ready):
@@ -500,7 +520,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     if not 0 <= age <= DELIVERY_WINDOW * 1000:
         return reject('stale_candle')
 
-    breakout = breaks_structure(rows15, side)
+    breakout = breaks_structure(rows15, side) or continuation_setup(rows15, side, ema9_15, ema21_15, average_range)
     strong_close = (
         last["c"] > last["o"] and last["c"] > ema9_15[-1] and
         last["c"] - last["o"] >= average_range * .20
@@ -557,15 +577,6 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
                 return market, None
             if not volume_ratio(rows15) >= MIN_VOLUME_RATIO:
                 if diagnostics is not None: diagnostics['volume_prefilter'] += 1
-                return market, None
-            if not (breaks_structure(rows15, "LONG") or breaks_structure(rows15, "SHORT")):
-                if diagnostics is not None:
-                    diagnostics['structure_prefilter'] += 1
-                return market, None
-            closes = [row['c'] for row in rows15]
-            if not any(recent_crosses(ema(closes, 9), ema(closes, 21))):
-                if diagnostics is not None:
-                    diagnostics['EMA_cross'] += 1
                 return market, None
             rows1h, rows4h = await asyncio.gather(
                 candles(session, market.coin, "1h", 17),
