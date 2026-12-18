@@ -456,6 +456,23 @@ def recent_crosses(ema9_15, ema21_15):
     return cross_up, cross_down
 
 
+def swing_structure(rows, side):
+    """Require two confirmed swing highs and lows in the last 48 closed bars."""
+    bars = rows[-48:]
+    highs, lows = [], []
+    for i in range(2, len(bars)-2):
+        h, l = float(bars[i]["h"]), float(bars[i]["l"])
+        neighbors = bars[i-2:i] + bars[i+1:i+3]
+        if all(h > float(b["h"]) for b in neighbors):
+            highs.append(h)
+        if all(l < float(b["l"]) for b in neighbors):
+            lows.append(l)
+    if min(len(highs), len(lows)) < 2:
+        return False
+    d = 1 if side == "LONG" else -1
+    return d*(highs[-1]-highs[-2]) > 0 and d*(lows[-1]-lows[-2]) > 0
+
+
 def continuation_setup(rows, side, fast, slow, average_range):
     """Closed-bar breakout retest with aligned EMA and bounded tolerance."""
     if len(rows) < 10 or not math.isfinite(average_range) or average_range <= 0:
@@ -512,6 +529,8 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
             return reject('anchored_VWAP')
         return reject('opening_range_breakout')
     side = "LONG" if long_ready else "SHORT"
+    if not swing_structure(rows1h, side):
+        return reject("hourly_swing_structure")
     average_range = atr(rows15)
     vr = volume_ratio(rows15)
     if not math.isfinite(average_range) or not math.isfinite(vr) or vr < MIN_VOLUME_RATIO:
