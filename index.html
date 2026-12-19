@@ -2765,11 +2765,9 @@ function evaluate(candles15,candles1h,strategy){
     candleScore;
 
   const side =
-    score > 0
-      ? 'LONG'
-      : score < 0
-        ? 'SHORT'
-        : 'NEUTRAL';
+    shortTf === longTf && shortTf !== 'MIXED'
+      ? shortTf
+      : 'NEUTRAL';
 
   const aligned =
     shortTf === longTf &&
@@ -2872,7 +2870,7 @@ function evaluate(candles15,candles1h,strategy){
       conflict
         ? '15m and 1H disagree; no confirmed entry'
         : !aligned
-          ? 'Trend is mixed; directional bias only'
+          ? 'Trend is mixed; wait for alignment'
           : '15m and 1H trend aligned'
   };
 
@@ -3077,11 +3075,7 @@ function renderAnalysis(
       ${ny(analysis.time)}
     </p>
 
-    ${analysis.stop !== null
-      ? levelGrid(analysis)
-      : levelGrid({vr:analysis.vr})+
-        '<p class="muted">No valid ENTRY / SL / TP levels right now.</p>'
-    }
+    <p class="muted">Research only · Volume ${analysis.vr.toFixed(2)}× · Entry / SL / TP are available only in Confirmed Entry.</p>
 
     <p class="muted mini">
 
