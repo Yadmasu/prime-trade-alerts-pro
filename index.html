@@ -1089,7 +1089,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
   <div class="scanner-strip">
     <div class="scanner-stat"><small>Background scanner</small><strong>SCHEDULED CHECKS</strong></div>
     <div class="scanner-stat"><small>Scan interval</small><strong>CONFIGURED SCAN</strong></div>
-    <div class="scanner-stat"><small>Signal policy</small><strong>CONFIRMED ONLY · BTC EXCLUDED</strong></div>
+    <div class="scanner-stat"><small>Signal policy</small><strong>CONFIRMED ONLY · ALL ELIGIBLE MARKETS</strong></div>
   </div>
 </section>
 
@@ -1172,7 +1172,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
         autocomplete="off"
       >
 
-      <button type="button" id="showBtcChart" style="margin-top:10px;width:100%;border:1px solid #4d8e9e;color:#41d3bc;background:#14263a;border-radius:8px;padding:11px;font-weight:800">BTC · Chart + Analysis Only</button>
+      <button type="button" id="showBtcChart" style="margin-top:10px;width:100%;border:1px solid #4d8e9e;color:#41d3bc;background:#14263a;border-radius:8px;padding:11px;font-weight:800">BTC · Chart + Analysis</button>
 
       <label style="margin-top:10px">Market</label>
 
@@ -1626,7 +1626,7 @@ async function loadMarkets(){
         add(id,{
           kind:'perp',
           coin:id,
-          label:id+(id==='BTC'?' · CHART / ANALYSIS ONLY':' · PERP'),
+          label:id+' · PERP',
           dex:dex||'',
           asset:asset.name,
           price,
@@ -1649,7 +1649,7 @@ async function loadMarkets(){
   // no prices, confirmations or signals are synthesized here.
   if(!found.has('BTC')){
     add('BTC',{kind:'perp',coin:'BTC',asset:'BTC',
-      label:'BTC · CHART / ANALYSIS ONLY',dex:'',
+      label:'BTC · PERP',dex:'',
       price:NaN,change:null,notional:null,openInterest:null,funding:null});
   }
   marketInfo=found;
@@ -1754,7 +1754,7 @@ async function scanCrosses(force=false){
   const token=++crossToken;
   crossScanBusy=true;crossScanDone=false;crossResults=[];
   crossScanned=0;crossFailed=0;
-  const eligible=marketRows.filter(item=>item.id!=='BTC'&&Number.isFinite(item.price)&&item.price>0);
+  const eligible=marketRows.filter(item=>Number.isFinite(item.price)&&item.price>0);
   crossExpected=eligible.length;
   renderCryptoMarket();
   let next=0;
@@ -2244,7 +2244,7 @@ function renderHistory(){
 
 function recordSignal(signal,id){
 
-  if(id==='BTC'||!signal?.confirmed){
+  if(!signal?.confirmed){
     return;
   }
 
@@ -4352,9 +4352,7 @@ async function analyze(){
 
     }
 
-    let confirmed = id==='BTC'
-      ? {confirmed:false,reason:'BTC is chart and analysis only; trade alerts are excluded.',checks:{}}
-      : confirmEntry(candles15,analysis,candles1h,data.get('4h'));
+    let confirmed = confirmEntry(candles15,analysis,candles1h,data.get('4h'));
 
     let livePriceValid = null;
 
@@ -4589,7 +4587,7 @@ async function checkAlert(){
         candles4h
       );
 
-    if(id==='BTC'||!signal.confirmed||!(Number(info.notional)>=MIN_24H_NOTIONAL)){
+    if(!signal.confirmed||!(Number(info.notional)>=MIN_24H_NOTIONAL)){
       return;
     }
 
