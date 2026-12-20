@@ -1281,6 +1281,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
     <button type="button" id="openChartHyperliquid">Open Hyperliquid</button>
     <a id="openChartPhantom" href="https://phantom.com/" target="_blank" rel="noopener noreferrer" aria-label="Open Phantom wallet official website">Open Phantom</a>
   </div>
+  <section style="margin:12px 0;padding:12px;border:1px solid #36c9a0;border-radius:12px"><label for="primeAiLanguage">AI analysis language</label><select id="primeAiLanguage" style="width:100%;margin:8px 0"><option value="am">አማርኛ</option><option value="en">English</option><option value="ti">ትግርኛ</option></select><button type="button" id="primeAskChatGPT" style="width:100%;padding:12px;color:#42dfb3;background:#12332e;border:1px solid #36c9a0;border-radius:10px">Ask ChatGPT – AI Analysis</button><p id="primeAiStatus" role="status" aria-live="polite"></p></section>
   <p id="chartShareStatus" class="muted mini" role="status" aria-live="polite"></p>
   <div class="chart-oscillators"><details class="osc-panel" id="rsiPanel"><summary class="osc-label"><span>RSI 14</span><span><b id="rsiValue">—</b> <span class="osc-chevron">⌄</span></span></summary><canvas id="rsiPlot"></canvas></details><details class="osc-panel" id="macdPanel"><summary class="osc-label"><span>MACD 12 / 26 / 9</span><span><b id="macdValue">—</b> <span class="osc-chevron">⌄</span></span></summary><canvas id="macdPlot"></canvas></details></div>
   <p id="chartcaption" class="muted mini">
@@ -5330,6 +5331,18 @@ setInterval(()=>{
     window.open('https://app.hyperliquid.xyz/trade/'+encodeURIComponent(id),'_blank','noopener,noreferrer');
   });
 
+  const aiLang=document.getElementById('primeAiLanguage');
+  try{const saved=localStorage.getItem('primeAiLanguage');if(['am','en','ti'].includes(saved))aiLang.value=saved;}catch(e){}
+  aiLang.addEventListener('change',()=>{try{localStorage.setItem('primeAiLanguage',aiLang.value);}catch(e){}});
+  document.getElementById('primeAskChatGPT').addEventListener('click',()=>{
+    const status=document.getElementById('primeAiStatus');
+    if(!lastSnapshot||!Array.isArray(lastSnapshot.candles)||!lastSnapshot.candles.length){status.textContent='Load a chart first.';return;}
+    const lang={am:'Amharic',en:'English',ti:'Tigrinya'}[aiLang.value];
+    const snap=lastSnapshot;
+    const prompt='Respond in '+lang+'. Analyze this Hyperliquid chart snapshot as research only. Check freshness, trend, support/resistance, EMA9/21, volume, structure and conditional LONG/SHORT/WAIT. Do not invent missing timeframes or entry levels. Market: '+snap.id+'; timeframe: '+snap.timeframe+'; snapshot: '+JSON.stringify({candles:snap.candles.slice(-60),analysis:snap.analysis,confirmed:snap.confirmed});
+    try{navigator.clipboard?.writeText(prompt).then(()=>{status.textContent='Analysis copied. Paste into ChatGPT if needed.';}).catch(()=>{status.textContent='Clipboard unavailable.';});}catch(e){}
+    window.open('https://chatgpt.com/?q='+encodeURIComponent(prompt),'_blank','noopener,noreferrer');
+  });
   // Timer is based on time boundaries, not synthetic market prices.
   setInterval(()=>{
     if(document.hidden||!lastSnapshot)return;
