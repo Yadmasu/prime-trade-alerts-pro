@@ -152,7 +152,7 @@ async function openSignal(){
   }catch(error){
     if(attempt===0){saved=null;continue;}
     if(!fallback)throw error;
-    return showMarket(s,fallback);
+    return showMarket(s,fallback,"Historical candle fingerprint differs or history is incomplete.");
   }}
   try{
   byId("market").textContent=s.market+"  /  15m";byId("side").textContent="CONFIRMED "+s.side;byId("side").className=s.side.toLowerCase();
@@ -161,7 +161,7 @@ async function openSignal(){
     const label=document.createElement("span");label.textContent=name;label.style.color=color;byId("legend").append(label);
   }
   document.querySelector("main").hidden=false;
-  draw(s,rows); }catch(error){return showMarket(s,rows);}
+  draw(s,rows); }catch(error){return showMarket(s,rows,"Trade levels or opening-range calculations did not match the saved signal.");}
   byId("status").hidden=true;
   byId("exchange").href="https://app.hyperliquid.xyz/trade/"+encodeURIComponent(s.market);
   prepareSharing(s).catch(()=>{byId("shareStatus").textContent="Chart image export unavailable.";});
@@ -175,10 +175,10 @@ function retryChart(){
   button.onclick=()=>location.reload();
   byId("status").append(button);
 }
-function showMarket(s,rows){
+function showMarket(s,rows,reason="Signal verification failed."){
   const market={market:s.market,anchor:Infinity};
   const render=()=>draw(market,rows.map(({t,o,h,l,c,v})=>({t,o,h,l,c,v})),true);
-  byId("status").textContent="Historical candles only. Signal unverified. Trade levels hidden.";
+  byId("status").textContent="Historical candles only. Signal unverified. Trade levels hidden. "+reason;
   retryChart();
   byId("market").textContent=s.market+" / 15m";
   byId("side").textContent="MARKET HISTORY";
