@@ -29,17 +29,19 @@ function draw(s,rows,marketOnly=false){
   if(!marketOnly)requireValue(last.c===s.entry && Math.abs(last.avwap-s.anchored_vwap)<=Math.abs(s.anchored_vwap)*1e-9 &&
     opening.length===2 && Math.max(...opening.map(r=>r.h))===s.orh && Math.min(...opening.map(r=>r.l))===s.orl);
   const bars=rows.slice(-48), svg=byId("plot"), compact=window.innerWidth<600;
-  const W=compact?430:880,H=compact?400:425, left=5,right=compact?242:650, bottom=H-73, top=14;
+  const W=compact?430:880,H=compact?400:425, left=5,right=marketOnly?(compact?365:795):(compact?285:650), bottom=H-73, top=14;
   svg.setAttribute("viewBox",`0 0 ${W} ${H}`);svg.replaceChildren();
   function item(tag,attrs,text){
     const e=document.createElementNS("http://www.w3.org/2000/svg",tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));
     if(text!==undefined)e.textContent=text;svg.append(e);return e;
   }
   const line=(x1,y1,x2,y2,stroke,dash="")=>item("line",{x1,y1,x2,y2,stroke,"stroke-dasharray":dash});
-  const prices=[...levels,...(marketOnly?[]:[s.orh,s.orl]),...bars.flatMap(r=>[r.l,r.h,r.fast,r.slow,r.avwap].filter(Number.isFinite))];
-  const lo=Math.min(...prices),hi=Math.max(...prices),span=hi-lo,pad=span*.09;
+  const prices=[...Object.values(pivots).filter(p=>Number.isFinite(p)&&p>0),...levels,...(marketOnly?[]:[s.orh,s.orl]),...bars.flatMap(r=>[r.l,r.h,r.fast,r.slow,r.avwap].filter(Number.isFinite))];
+  const lo=Math.min(...prices),hi=Math.max(...prices),span=Math.max(hi-lo,hi*.0001),pad=span*.09;
   const y=p=>bottom-(p-lo+pad)/(span+2*pad)*(bottom-top);
   const dx=(right-left)/bars.length,x=i=>left+(i+.5)*dx,maxV=Math.max(1,...bars.map(r=>r.v));
+  for(let i=0;i<=4;i++){const p=lo-pad+(span+2*pad)*i/4;line(left,y(p),right,y(p),"#344052","2 5");if(marketOnly)item("text",{x:right+5,y:y(p)+4,fill:colors.muted,"font-size":11},priceText(p));}
+  for(const [name,p] of Object.entries(pivots)){if(Number.isFinite(p)&&p>0)line(left,y(p),right,y(p),name==="support"?colors.teal:colors.red,"5 4");}
   bars.forEach((r,i)=>{
     const color=r.c>=r.o?colors.teal:colors.red;
     line(x(i),y(r.h),x(i),y(r.l),color);
@@ -188,6 +190,10 @@ function showMarket(s,rows){
   byId("exchange").href="https://app.hyperliquid.xyz/trade/"+encodeURIComponent(s.market);
   document.querySelector("main").hidden=false;
   render();
+  const live=document.createElement("p");live.setAttribute("role","status");live.textContent="Live reference price: loading…";byId("pivots").after(live);
+  async function refreshPrice(){try{const body={type:"allMids"};if(s.market.includes(":"))body.dex=s.market.split(":")[0];const response=await fetch("https://api.hyperliquid.xyz/info",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store"});if(!response.ok)throw Error();const mids=await response.json(),p=Number(mids[s.market]);if(!Number.isFinite(p)||p<=0)throw Error();live.textContent="Live reference price: "+p+" · "+new Date().toISOString().slice(11,19)+" UTC (not a verified entry)";}catch{live.textContent="Live reference price unavailable";}}
+  refreshPrice();setInterval(refreshPrice,30000);
+  setTimeout(()=>{if(!document.hidden)location.reload();},60000);
   window.addEventListener("resize",render);
 }
 openSignal().catch(e=>{document.querySelector("main").hidden=true;byId("status").hidden=false;byId("status").textContent=e.message;retryChart();});
