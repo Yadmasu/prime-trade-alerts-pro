@@ -8,6 +8,8 @@ import asyncio
 import json
 import math
 import os
+import history as cloud_history
+from entry_rules import stop_for, retest_level, complete_frames
 import sqlite3
 import time
 import uuid
@@ -459,7 +461,7 @@ def opening_range_and_vwap(rows: list[dict]) -> tuple[float, float, float] | Non
 
 
 def breaks_structure(rows, side):
-    previous = rows[-6:-1]
+    previous = rows[-7:-1]
     close = rows[-1]["c"]
     if side == "LONG":
         return close > max(row["h"] for row in previous)
@@ -531,16 +533,15 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     if not strong_close:
         return reject('strong_close')
 
+    if retest_level(rows15,side) is None:
+        return reject("no_held_retest")
+    if not complete_frames(rows15,rows1h,rows4h,time.time()*1000):
+        return reject("unclosed_or_gapped_history")
     entry = last["c"]
-    structure = min(row["l"] for row in rows15[-6:]) if side == "LONG" else max(row["h"] for row in rows15[-6:])
-    stop = (
-        min(structure - average_range * .15, entry - average_range * 1.35)
-        if side == "LONG"
-        else max(structure + average_range * .15, entry + average_range * 1.35)
-    )
+    stop = stop_for(rows1h,side,entry,atr(rows1h))
+    if stop is None:
+        return reject("hourly_structure_or_stop")
     risk = abs(entry - stop)
-    if risk <= 0 or not .015 <= risk / entry <= .03:
-        return reject('stop_risk')
     direction = 1 if side == "LONG" else -1
     return {
         "side": side,
@@ -691,6 +692,16 @@ def load_state() -> dict:
         return {}
 
 
+def record_acceptance(key, market, signal):
+    """Private service-volume history. Provider acceptance does not prove device delivery."""
+    with sqlite3.connect(STATE_FILE.with_name("prime-history.sqlite3")) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS accepted (
+            event_key TEXT PRIMARY KEY, accepted_at INTEGER, symbol TEXT, signal TEXT)""")
+        db.execute("INSERT OR IGNORE INTO accepted VALUES(?,?,?,?)",
+                   (key, int(time.time()), market.coin, json.dumps(signal,allow_nan=False)))
+        db.execute("DELETE FROM accepted WHERE accepted_at < ?", (int(time.time())-365*86400,))
+
+
 def save_state(state: dict) -> None:
     temp = STATE_FILE.with_suffix(".tmp")
     temp.write_text(json.dumps(state, separators=(",", ":")))
@@ -831,6 +842,10 @@ async def run_cycle() -> None:
                     _dry_seen.update(state)
                 else:
                     save_state(state)
+                    try:
+                        record_acceptance(key,market,signal)
+                    except (sqlite3.Error,ValueError,TypeError) as error:
+                        print(f"History persistence failed: {type(error).__name__}",flush=True)
                     print(f"Accepted market={market.coin} latency_s={time.time() - signal['candle'] / 1000 - 900:.1f}", flush=True)
             except Exception as error:
                 print(f"Alert delivery failed market={market.coin} error={type(error).__name__}", flush=True)
@@ -841,6 +856,11 @@ async def run_cycle() -> None:
                                     not has_current_history(m, "4h", 45)))
         await asyncio.gather(*(scan_and_dispatch(market) for market in markets))
         print(f"Candle cache {dict(_cache_stats)}", flush=True)
+        try:
+            cloud_history.record_scan(STATE_FILE.with_name("prime-history.sqlite3"),len(markets),None,DRY_RUN,candidates)
+            print("Private scan history saved",flush=True)
+        except sqlite3.Error as exc:
+            print("History unavailable",type(exc).__name__,flush=True)
         print(f"Scan duration_s={time.monotonic() - cycle_start:.3f}", flush=True)
         print(f"Scan gate breakdown (first failed gate): {json.dumps(dict(diagnostics), sort_keys=True)}", flush=True)
         print(f"Confirmed fresh signal candidates: {candidates} {'dry_run_matches' if DRY_RUN else 'accepted'}={sent}", flush=True)
@@ -880,6 +900,7 @@ async def resolve_phone():
 
 async def main() -> None:
     await resolve_phone()
+    await cloud_history.start(STATE_FILE.with_name("prime-history.sqlite3"))
     if RUN_ONCE:
         await scan_loop()
         return

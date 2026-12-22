@@ -6,7 +6,7 @@ import scanner
 
 
 def candles(count, minutes, rising=True):
-    base = 100.0
+    base = 100.0 - (count-1)*(.1 if rising else -.1)
     rows = []
     for i in range(count):
         price = base + (i * 0.1 if rising else -i * 0.1)
@@ -43,8 +43,15 @@ class ScannerTests(unittest.TestCase):
                          "h": 100.1, "l": 99.9, "v": 100} for i in range(120)]
                 price = 100 + direction * 2
                 rows[-1].update(c=price, h=max(price, 100.1), l=min(price, 99.9), v=220)
-                signal = scanner.confirmed_signal(rows, candles(100, 60, direction > 0),
-                                                  candles(100, 240, direction > 0))
+                h,f=[candles(100,mins,direction>0) for mins in (60,240)]
+                for frame,step in [(h,3600000),(f,14400000)]:
+                    for i,r in enumerate(frame):
+                        r['t']=((end+900000)//step-len(frame)+i)*step
+                self.assertIsNone(scanner.confirmed_signal(rows,h,f))
+                for j,delta in [(-3,.4),(-2,.2)]:
+                    px=100+direction*delta
+                    rows[j].update(c=px,h=max(px,100.1),l=min(px,99.9))
+                signal = scanner.confirmed_signal(rows,h,f)
                 self.assertIsNotNone(signal)
                 self.assertEqual(signal["side"], side)
                 self.assertEqual((signal["orh"], signal["orl"]), (100.1, 99.9))
