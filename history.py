@@ -15,10 +15,13 @@ def latest(path):
         tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         scans=[dict(x) for x in db.execute("SELECT * FROM scans ORDER BY at DESC LIMIT 10")] if 'scans' in tables else []
         events=[]
+        outcomes = {}
+        if "replay_outcomes" in tables:
+            outcomes = {r["event_key"]: dict(as_of_ms=r["as_of_ms"], outcome=json.loads(r["result"]), basis="provider_acceptance_replay_not_actual_fill") for r in db.execute("SELECT event_key,as_of_ms,result FROM replay_outcomes")}
         if 'accepted' in tables:
             for row in db.execute("SELECT * FROM accepted ORDER BY accepted_at DESC LIMIT 100"):
                 signal=json.loads(row["signal"])
-                events.append(dict(at=row["accepted_at"],symbol=row["symbol"],**{k:signal.get(k) for k in ("side","entry","stop","tp1","tp2","tp3")}))
+                events.append(dict(at=row["accepted_at"],symbol=row["symbol"],event_key=row["event_key"],replay=outcomes.get(row["event_key"]),**{k:signal.get(k) for k in ("side","entry","stop","tp1","tp2","tp3")}))
         return dict(scans=scans,provider_accepted=events)
 
 def application(path,token):
