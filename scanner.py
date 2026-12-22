@@ -549,7 +549,13 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
                 return market, None
             now_ms = int(time.time() * 1000)
             close_ms = now_ms // 900_000 * 900_000
-            if rows15[-1]["t"] != close_ms - 900_000:
+            if rows15[-1]["t"] < close_ms - 900_000 and now_ms-close_ms < 45000:
+                # Allow for the venue publishing the just-closed bar late. Never synthesize it.
+                await asyncio.sleep(1)
+                rows15 = await candles(session, market.coin, "15m", 13)
+                now_ms = int(time.time()*1000)
+            if len(rows15)<110 or rows15[-1]["t"] != close_ms - 900_000:
+                print(f"Missing closed 15m candle market={market.coin}", flush=True)
                 if diagnostics is not None: diagnostics["stale_15m"] += 1
                 return market, None
             if now_ms - close_ms > DELIVERY_WINDOW * 1000:
