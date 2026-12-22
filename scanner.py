@@ -846,7 +846,22 @@ async def scan_loop() -> None:
         await asyncio.sleep(max(0, next_minute - time.time()))
 
 
+async def resolve_phone():
+    # Reuse the owner's verified, unique subscription marker from prime-checks.
+    # Never print a device identifier, fall back to an audience, or send a probe.
+    global IPHONE_SUBSCRIPTION_ID
+    if not IPHONE_SUBSCRIPTION_ID and REST_KEY:
+        from tools.check_prime_iphone import registered_phone
+        try:
+            IPHONE_SUBSCRIPTION_ID = await asyncio.wait_for(
+                asyncio.to_thread(registered_phone, "581dc177", APP_ID, REST_KEY),30)
+        except Exception as exc:
+            print(f"iPhone lookup unavailable: {type(exc).__name__}",flush=True)
+    print(f"iPhone target resolved={bool(IPHONE_SUBSCRIPTION_ID and REST_KEY)} dry_run={DRY_RUN}",flush=True)
+
+
 async def main() -> None:
+    await resolve_phone()
     if RUN_ONCE:
         await scan_loop()
         return

@@ -30,3 +30,13 @@ class Delivery(IsolatedAsyncioTestCase):
             self.assertEqual(a['idempotency_key'],b['idempotency_key'])
             self.assertFalse(await scanner.send_push(session,m,{**s,'tp2':92}))
             self.assertEqual(session.post.call_count,2)
+
+    async def test_registered_device_match(self):
+        from tools import check_prime_iphone as helper
+        good=dict(id="test-581dc177",device_type=17,device_model="iPhone",identifier="mock")
+        for users,expected in [([good],good["id"]),([good,good],""),([], ""),([{**good,"invalid_identifier":True}],""),([{**good,"device_model":"desktop"}],"")]:
+            with patch.multiple(scanner,REST_KEY="mock",IPHONE_SUBSCRIPTION_ID="",DRY_RUN=True),patch.object(helper,"api",return_value=dict(players=users,total_count=len(users))) as endpoint:
+                await scanner.resolve_phone()
+                self.assertEqual(scanner.IPHONE_SUBSCRIPTION_ID,expected)
+                self.assertEqual(endpoint.call_count,1)
+                self.assertTrue(endpoint.call_args.args[0].startswith("players?"))

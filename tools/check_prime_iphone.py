@@ -14,7 +14,7 @@ def api(path, key, payload=None):
     with urlopen(req, timeout=25) as response:
         return json.load(response)
 
-def test_phone(prefix, app_id, key, run_id):
+def registered_phone(prefix, app_id, key):
     if len(prefix) < 8 or any(c not in "0123456789abcdef" for c in prefix):
         raise ValueError("Invalid subscription prefix")
     if not key:
@@ -32,11 +32,16 @@ def test_phone(prefix, app_id, key, run_id):
         matches.extend(p["id"] for p in candidates if p.get("device_type") in (7, 17) and "iphone" in str(p.get("device_model","")).lower()
                        and p.get("identifier") and not p.get("invalid_identifier")
                        and p.get("notification_types") in (None, 1))
+        if offset >= 30000: raise RuntimeError("Incomplete subscriber inventory")
         offset += len(players)
         if not players or offset >= page["total_count"]:
             break
     if matched_ids != 1 or len(matches) != 1:
         raise RuntimeError(f"Matched {matched_ids} of {seen} subscription IDs, {len(matches)} eligible iPhones")
+    return matches[0]
+
+def test_phone(prefix, app_id, key, run_id):
+    matches=[registered_phone(prefix,app_id,key)]
     notification = api("notifications", key, {
         "app_id":app_id, "target_channel":"push","include_subscription_ids":matches,
         "idempotency_key":str(uuid.UUID(bytes=hashlib.sha256(("prime-phone-check/"+run_id).encode()).digest()[:16],version=4)),

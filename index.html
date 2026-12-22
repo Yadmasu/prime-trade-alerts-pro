@@ -1414,7 +1414,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="ema-cross.js"></script>
-<script src="chart-extras.js?v=d7ed91c"></script>
+<script src="chart-extras.js?v=confirmed-pivots"></script>
 <script src="share-card.js?v=209a225"></script>
 <script>
 'use strict';
@@ -3535,7 +3535,7 @@ function drawCanvasChart(
   if(shown('sr')&&window.PrimeChartExtras){
     const levels=window.PrimeChartExtras.supportResistance(candleData);
     for(const [label,price,color] of [
-      ['S',levels.support,'#27bda1'],[levels.resistancePotential?'R?':'R',levels.resistance,'#ef8e87']
+      ['S',levels.support,'#27bda1'],[levels.potentialHigh?'R?':'R',levels.resistance??levels.potentialHigh,'#ef8e87']
     ]){
       if(!Number.isFinite(price)||price<low||price>high)continue;
       context.strokeStyle=color;context.lineWidth=1;
@@ -3708,7 +3708,7 @@ function renderSRInfo(candles){
   const sr=window.PrimeChartExtras.supportResistance(candles);
   const format=value=>Number.isFinite(value)?fmt(value):'—';
   el.innerHTML='<span class="s">SUPPORT '+format(sr.support)+'</span>'+
-    ' · <span class="r">'+(sr.resistancePotential?'POTENTIAL RESISTANCE ':'RESISTANCE ')+format(sr.resistance)+'</span>';
+    ' · <span class="r">'+(sr.potentialHigh?'POTENTIAL RESISTANCE '+format(sr.potentialHigh):'RESISTANCE '+format(sr.resistance))+'</span>';
 }
 function updateChartStatus(analysis,confirmed,timeframe){
   if(!window.PrimeChartExtras)return;
@@ -3988,7 +3988,7 @@ function drawChart(
     const levels=window.PrimeChartExtras.supportResistance(candleData);
     for(const [name,price,color,kind] of [
       ['S',levels.support,'#27bda1','s'],
-      [levels.resistancePotential?'R?':'R',levels.resistance,'#ef8e87','r']
+      [levels.potentialHigh?'R?':'R',levels.resistance??levels.potentialHigh,'#ef8e87','r']
     ]){
       if(Number.isFinite(price)){
         candleSeries.createPriceLine({

@@ -56,7 +56,7 @@
     const confirmedResistance=highs.filter(v=>v>price).sort((a,b)=>a-b)[0]??null;
     const recentHigh=Math.max(...valid.map(c=>Number(c.h)));
     const resistance=confirmedResistance??(recentHigh>price?recentHigh:null);
-    return {support,resistance,resistancePotential:confirmedResistance===null&&resistance!==null};
+    return {support,resistance:confirmedResistance,potentialHigh:confirmedResistance===null?resistance:null};
   }
   function signalStatus(analysis,confirmed){
     if(confirmed&&confirmed.confirmed===true){
