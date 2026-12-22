@@ -1072,6 +1072,11 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 #lab output{display:block;line-height:1.6;padding:12px 0;color:#abeddb;overflow-wrap:anywhere}
 #lab input[type=checkbox]{width:auto;min-height:0}#lab button{min-height:44px}
 </style>
+<div style="padding:12px 0;border-bottom:1px solid #30445e">
+<strong>System health</strong>
+<output id="labHealth">Checking this device…</output>
+<span class="muted mini">Cloud history and server delivery unverified · Alert-only mode</span>
+</div>
 <div class="fields">
 <label>Balance · USD<input id="capital" type="number" min="0" inputmode="decimal"></label>
 <label>Risk · %<input id="riskInput" type="number" min="0" inputmode="decimal"></label>
@@ -2929,6 +2934,11 @@ function openingRangeAndVwap(candles15){
 function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now()){
   if(candles15?.length<110||!candles1h||candles1h.length<95||!candles4h||candles4h.length<95)
     return {confirmed:false,reason:'Insufficient completed 15m/1H/4H candles',checks:{}};
+  const end=candles15.at(-1).t+900000;
+  for(const [bars,step] of [[candles15,900000],[candles1h,3600000],[candles4h,14400000]]){
+    if(bars.at(-1).t!==Math.floor(end/step)*step-step||bars.some((b,i)=>i&&b.t-bars[i-1].t!==step))
+      return {confirmed:false,reason:'Incomplete or stale history',checks:{}};
+  }
   const last=candles15.at(-1), close=candles15.map(c=>c.c),fast=ema(close,9),slow=ema(close,21);
   const higher=rows=>{const v=rows.map(c=>c.c),f=ema(v,9).at(-1),s=ema(v,21).at(-1),p=v.at(-1);return p>f&&f>s?'LONG':p<f&&f<s?'SHORT':'MIXED';};
   const side=fast.at(-1)>slow.at(-1)?'LONG':fast.at(-1)<slow.at(-1)?'SHORT':'MIXED';
@@ -2968,12 +2978,14 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
     ['Risk 1.5%–3%',checks.risk],
     ['Fresh 15m candle',checks.fresh],
     ['24h volume ≥ $1M',info?Number(info.notional)>=MIN_24H_NOTIONAL:null],
+    ['Open interest ≥ $100K',info?Number(info.openInterest)>=100000:null],
     ['Live price verified',liveValid]
   ];
 
   const passed=rows.filter(([,v])=>v===true).length;
-  const score=(passed/rows.length*10).toFixed(1);
-  $('signalQuality').innerHTML='<div class="quality-item"><span>Quality score · '+passed+'/11 checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
+  const score=passed===rows.length&&signal.confirmed?
+    8+Number(signal.vr>=2)+Number(Math.abs(signal.last.c-signal.last.o)>=signal.a):'—';
+  $('signalQuality').innerHTML='<div class="quality-item"><span>Quality score · '+passed+'/'+rows.length+' checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
     const state=value===true?'pass':value===false?'fail':'';
     const text=value===true?'PASS':value===false?'WAIT':'PENDING';
     return `<div class="quality-item ${state}"><span>${esc(label)}</span><b>${text}</b></div>`;
@@ -5357,6 +5369,18 @@ setInterval(()=>{
   const aiLang=document.getElementById('primeAiLanguage');
   try{const saved=localStorage.getItem('primeAiLanguage');if(['am','en','ti'].includes(saved))aiLang.value=saved;}catch(e){}
   const element=id=>document.getElementById(id),numInput=id=>element(id).valueAsNumber;
+  function refreshHealth(){
+    const bars=lastSnapshot?.frames?.[0],end=bars?.at(-1)?.t+900000;
+    const fresh=Number.isFinite(end)&&end===Math.floor(Date.now()/900000)*900000;
+    const sub=window.YOYOOneSignal?.User?.PushSubscription;
+    const push=sub?.optedIn&&sub?.id&&sub?.token?'Registered':'Unverified';
+    element('labHealth').textContent=[navigator.onLine?'Network online':'Network offline',
+      bars?(fresh?'15m data current':'15m data stale'):'15m data unavailable',
+      'Push · '+push,'CME and stock feeds disconnected'].join(' · ');
+  }
+  refreshHealth();
+  setInterval(refreshHealth,15000);
+  element('lab').addEventListener('toggle',refreshHealth);
   const venue=element('instrument'),buzz=element('haptic');
   venue.onchange=()=>{element('points').hidden=venue.value!=='cme';};
   element('lab').oninput=()=>{element('sizing').textContent='';element('replayResult').textContent='';};
