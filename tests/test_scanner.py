@@ -6,7 +6,7 @@ import scanner
 
 
 def candles(count, minutes, rising=True):
-    base = 100.0
+    base = 100.0 - (count-1)*(.1 if rising else -.1)
     rows = []
     for i in range(count):
         price = base + (i * 0.1 if rising else -i * 0.1)
@@ -18,7 +18,7 @@ def candles(count, minutes, rising=True):
 class MarketDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_null_default_marker_preserves_named_dexes(self):
         metadata = [{"universe": [{"name": "TEST", "szDecimals": 2}]},
-                    [{"midPx": "100", "dayNtlVlm": "2000000"}]]
+                    [{"midPx": "100", "openInterest":"5000","dayNtlVlm": "2000000"}]]
         with patch("scanner.post", side_effect=[[None, {"name": "xyz"}], metadata, metadata]) as post:
             markets = await scanner.discover_markets(None)
         self.assertEqual([market.coin for market in markets], ["TEST", "xyz:TEST"])
@@ -106,7 +106,7 @@ class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
             (100,500000,1901,False), (100,2000000,1800,False),
             (100,2000000,4000,False),
         ]:
-            data = [{"universe":[{"name":"TEST"}]},[{"midPx":str(px),"dayNtlVlm":str(notional)}]]
+            data = [{"universe":[{"name":"TEST"}]},[{"midPx":str(px),"openInterest":"5000","dayNtlVlm":str(notional)}]]
             with patch("scanner.untouched_since_confirmation",return_value=True), patch("scanner.post",return_value=data), patch("scanner.time.time",return_value=now):
                 self.assertEqual(await scanner.verify_fresh_signal(None,market,signal),expected)
 
@@ -132,7 +132,7 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
                     if failure and market.coin == "A":
                         raise RuntimeError("mock provider failure")
                     return True
-                with patch("scanner.discover_markets", discover), patch("scanner.scan_market", scan), patch("scanner.send_push", push), patch("scanner.load_state", return_value=state), patch("scanner.save_state", side_effect=lambda s: saved.append(s.copy())), patch("scanner.DRY_RUN", False):
+                with patch("scanner.discover_markets", discover), patch("scanner.scan_market", scan), patch("scanner.send_push", push), patch("scanner.load_state", return_value=state), patch("scanner.record_acceptance"), patch("scanner.save_state", side_effect=lambda s: saved.append(s.copy())), patch("scanner.DRY_RUN", False):
                     await scanner.run_cycle()
                 self.assertLess(events.index(("push", "B")), events.index(("scan", "SLOW")))
                 self.assertEqual(events.count(("push", "A")), 0 if existing else 1)

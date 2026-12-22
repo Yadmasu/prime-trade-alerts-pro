@@ -8,6 +8,7 @@ import asyncio
 import json
 import math
 import os
+from entry_rules import stop_for, valid_levels
 import sqlite3
 import time
 import uuid
@@ -252,7 +253,7 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
             coin = f"{dex}:{name}" if dex and ":" not in name else name
             mid = float(context.get("midPx") or context.get("markPx") or 0)
             notional = float(context.get("dayNtlVlm") or 0)
-            if name and math.isfinite(mid) and mid > 0:
+            if name and math.isfinite(mid) and mid > 0 and float(context.get("openInterest") or 0)*mid >= 100000:
                 markets.append(Market(coin, notional, mid, int(asset["szDecimals"])))
     return markets
 
@@ -441,7 +442,7 @@ def opening_range_and_vwap(rows: list[dict]) -> tuple[float, float, float] | Non
 
 
 def breaks_structure(rows, side):
-    previous = rows[-6:-1]
+    previous = rows[-7:-1]
     close = rows[-1]["c"]
     if side == "LONG":
         return close > max(row["h"] for row in previous)
@@ -514,16 +515,15 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
         return reject('strong_close')
 
     entry = last["c"]
-    structure = min(row["l"] for row in rows15[-6:]) if side == "LONG" else max(row["h"] for row in rows15[-6:])
-    stop = (
-        min(structure - average_range * .15, entry - average_range * 1.35)
-        if side == "LONG"
-        else max(structure + average_range * .15, entry + average_range * 1.35)
-    )
+    stop = stop_for(rows1h,side,entry,atr(rows1h))
+    if stop is None:
+        return reject("hourly_structure_or_stop")
     risk = abs(entry - stop)
-    if risk <= 0 or not .015 <= risk / entry <= .03:
+    if risk <= 0 or not .015-1e-10 <= risk / entry <= .03+1e-10:
         return reject('stop_risk')
     direction = 1 if side == "LONG" else -1
+    # Eight mandatory gates passed. Report additional strength without relaxing them.
+    quality = 8 + int(vr >= 2) + int(abs(last["c"]-last["o"]) >= average_range)
     return {
         "side": side,
         "candle": last["t"],
@@ -532,7 +532,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
         "tp1": entry + direction * 2 * risk,
         "tp2": entry + direction * 3 * risk,
         "tp3": entry + direction * 4 * risk,
-        "volume": vr,
+        "volume": vr, "quality": quality,
         "orh": orh, "orl": orl, "anchored_vwap": anchored_vwap,
         "max_drift": min(entry * .005, average_range * .35),
     }
@@ -604,7 +604,9 @@ def fmt(value: float, size_decimals:int) -> str:
 
 
 async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
-    title = f"PRIME TRADE ALERTS PRO · GOOD ENTRY · {signal['side']} · {market.coin}"
+    if not valid_levels(signal):
+        return False
+    title = f"PRIME TRADE ALERTS PRO · CONFIRMED · {signal['side']} · {market.coin}"
     body = (
         f"ENTRY {fmt(signal['entry'], market.size_decimals)} | SL {fmt(signal['stop'], market.size_decimals)} | "
         f"TP1 {fmt(signal['tp1'], market.size_decimals)} | TP2 {fmt(signal['tp2'], market.size_decimals)} | "
@@ -653,9 +655,22 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
 
 def load_state() -> dict:
     try:
-        return json.loads(STATE_FILE.read_text())
-    except Exception:
+        state=json.loads(STATE_FILE.read_text())
+        if not isinstance(state,dict):
+            raise ValueError("Invalid receipt state")
+        return state
+    except FileNotFoundError:
         return {}
+
+
+def record_acceptance(key, market, signal):
+    """Private service-volume history. Provider acceptance does not prove device delivery."""
+    with sqlite3.connect(STATE_FILE.with_name("prime-history.sqlite3")) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS accepted (
+            event_key TEXT PRIMARY KEY, accepted_at INTEGER, symbol TEXT, signal TEXT)""")
+        db.execute("INSERT OR IGNORE INTO accepted VALUES(?,?,?,?)",
+                   (key, int(time.time()), market.coin, json.dumps(signal,allow_nan=False)))
+        db.execute("DELETE FROM accepted WHERE accepted_at < ?", (int(time.time())-365*86400,))
 
 
 def save_state(state: dict) -> None:
@@ -709,6 +724,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             0 <= age <= DELIVERY_WINDOW * 1000
             and math.isfinite(current) and current > 0
             and math.isfinite(notional) and notional >= MIN_24H_NOTIONAL
+            and float(context.get("openInterest") or 0)*current >= 100000
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
             and abs(current - signal["entry"]) <= signal["max_drift"]
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
@@ -797,6 +813,10 @@ async def run_cycle() -> None:
                     _dry_seen.update(state)
                 else:
                     save_state(state)
+                    try:
+                        record_acceptance(key,market,signal)
+                    except (sqlite3.Error,ValueError,TypeError) as error:
+                        print(f"History persistence failed: {type(error).__name__}",flush=True)
                     print(f"Accepted market={market.coin} latency_s={time.time() - signal['candle'] / 1000 - 900:.1f}", flush=True)
             except Exception as error:
                 print(f"Alert delivery failed market={market.coin} error={type(error).__name__}", flush=True)

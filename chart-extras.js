@@ -54,9 +54,7 @@
     // Do not invent levels when no confirmed swing exists on the appropriate side.
     const support=lows.filter(v=>v<price).sort((a,b)=>b-a)[0]??null;
     const confirmedResistance=highs.filter(v=>v>price).sort((a,b)=>a-b)[0]??null;
-    const recentHigh=Math.max(...valid.map(c=>Number(c.h)));
-    const resistance=confirmedResistance??(recentHigh>price?recentHigh:null);
-    return {support,resistance,resistancePotential:confirmedResistance===null&&resistance!==null};
+    return {support,resistance:confirmedResistance};
   }
   function signalStatus(analysis,confirmed){
     if(confirmed&&confirmed.confirmed===true){

@@ -19,8 +19,8 @@ OneSignalDeferred.push(async function(OneSignal){
     await OneSignal.init({
       appId:"79e44e90-939e-4b66-ab64-4012c91d044a",
       safari_web_id:"web.onesignal.auto.20cc36d3-e742-47b9-8fc8-37c27a32926f",
-      serviceWorkerPath:"/prime-trade-alerts-pro/OneSignalSDKWorker.js",
-      serviceWorkerParam:{scope:"/prime-trade-alerts-pro/"},
+      serviceWorkerPath:new URL("OneSignalSDKWorker.js",document.baseURI).pathname,
+      serviceWorkerParam:{scope:new URL("./",document.baseURI).pathname},
       notifyButton:{enable:false},
       allowLocalhostAsSecureOrigin:true
     });
@@ -1046,7 +1046,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
     
     <div>
       <div class="brand">PRIME <b>TRADE ALERTS PRO</b></div>
-      <div class="tag">V5 · PRO TERMINAL</div>
+      <div class="tag">V6 · RESEARCH</div>
     </div>
   </div>
 
@@ -1064,10 +1064,37 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 </nav>
 <div class="pro-view-hint"><b>PRIME TRADE ALERTS PRO</b> · Hyperliquid market data · Confirmed entries only</div>
 <main>
+<details class="panel" id="lab">
+<summary style="cursor:pointer;color:#a7e6d6;font-weight:700">Research · Position size &amp; replay</summary>
+<style>
+#lab{margin:12px 0;padding:16px}#lab .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:15px 0}
+#lab label{color:#b9cbdc;font-size:13px}#lab input,#lab select{width:100%;min-width:0;font-size:16px;margin-top:5px}
+#lab output{display:block;line-height:1.6;padding:12px 0;color:#abeddb;overflow-wrap:anywhere}
+#lab input[type=checkbox]{width:auto;min-height:0}#lab button{min-height:44px}
+</style>
+<div class="fields">
+<label>Balance · USD<input id="capital" type="number" min="0" inputmode="decimal"></label>
+<label>Risk · %<input id="riskInput" type="number" min="0" inputmode="decimal"></label>
+<label>Entry<input id="entryInput" type="number" inputmode="decimal"></label>
+<label>Stop<input id="stopInput" type="number" inputmode="decimal"></label>
+<label>Round trip · bps<input id="costInput" type="number" value="20" inputmode="decimal"></label>
+<label>Instrument<select id="instrument"><option value="crypto">Crypto</option><option value="stocks">Stocks</option><option value="cme">CME futures</option></select></label>
+<label id="points" hidden>USD per point<input id="pointValue" type="number" inputmode="decimal"></label>
+</div>
+<button type="button" id="sizeBtn">Calculate size</button>
+<output id="sizing"></output>
+<p class="muted mini">Use your round-trip cost estimate including fees, slippage and funding. Targets use price risk before costs. Gaps can exceed estimated loss. Stocks and CME are manual calculations only.</p>
+<button type="button" id="runReplay">Replay loaded 15m bars</button>
+<output id="replayResult"></output>
+<p class="muted mini">Hyperliquid · Next open to TP1, stop or 16 bars. Stop first on ties. Historical liquidity and intrabar fills are unverified.</p>
+<label><input id="haptic" type="checkbox"> Vibrate on confirmed alerts</label>
+<span id="hapticStatus" class="muted mini"></span>
+</details>
+
 
 <section class="panel hero-panel">
   <div class="eyebrow">Hyperliquid market intelligence</div>
-  <h1>PRO Trading Terminal <span style="font-size:11px;color:#dafa4b;vertical-align:middle;border:1px solid #6d8e40;padding:4px 7px;border-radius:7px">V5</span></h1>
+  <h1>PRO Trading Terminal <span style="font-size:11px;color:#dafa4b;vertical-align:middle;border:1px solid #6d8e40;padding:4px 7px;border-radius:7px">V6</span></h1>
 
   <div class="muted">
     Hyperliquid perpetual signals with professional live charts.
@@ -1282,6 +1309,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
     <a id="openChartPhantom" href="https://phantom.com/" target="_blank" rel="noopener noreferrer" aria-label="Open Phantom wallet official website">Open Phantom</a>
   </div>
   <section style="margin:12px 0;padding:12px;border:1px solid #36c9a0;border-radius:12px"><label for="primeAiLanguage">AI analysis language</label><select id="primeAiLanguage" style="width:100%;margin:8px 0"><option value="am">አማርኛ</option><option value="en">English</option><option value="ti">ትግርኛ</option></select><button type="button" id="primeAskChatGPT" style="width:100%;padding:12px;color:#42dfb3;background:#12332e;border:1px solid #36c9a0;border-radius:10px">Ask ChatGPT – AI Analysis</button><p id="primeAiStatus" role="status" aria-live="polite"></p></section>
+  <p id="localNote" aria-live="polite"></p>
   <p id="chartShareStatus" class="muted mini" role="status" aria-live="polite"></p>
   <div class="chart-oscillators"><details class="osc-panel" id="rsiPanel"><summary class="osc-label"><span>RSI 14</span><span><b id="rsiValue">—</b> <span class="osc-chevron">⌄</span></span></summary><canvas id="rsiPlot"></canvas></details><details class="osc-panel" id="macdPanel"><summary class="osc-label"><span>MACD 12 / 26 / 9</span><span><b id="macdValue">—</b> <span class="osc-chevron">⌄</span></span></summary><canvas id="macdPlot"></canvas></details></div>
   <p id="chartcaption" class="muted mini">
@@ -1414,8 +1442,9 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 </footer>
 
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<script src="research.js"></script>
 <script src="ema-cross.js"></script>
-<script src="chart-extras.js?v=d7ed91c"></script>
+<script src="chart-extras.js?v=v6"></script>
 <script src="share-card.js?v=209a225"></script>
 <script>
 'use strict';
@@ -1438,8 +1467,8 @@ const tfMs={
   '1M':30*DAY
 };
 
-const WATCHLIST_KEY='yoyo-v41-watchlist';
-const HISTORY_KEY='yoyo-v41-confirmed-history';
+const WATCHLIST_KEY='prime-v6-watchlist';
+const HISTORY_KEY='prime-v6-confirmed-history';
 const MIN_24H_NOTIONAL=1_000_000;
 
 let marketInfo=new Map([
@@ -1485,10 +1514,10 @@ function storedList(key){
 const crossFavorites=['xyz:SP500','xyz:EUR','xyz:GBP','xyz:JPY','BTC','xyz:XYZ100','xyz:GOLD','xyz:SILVER','ETH'];
 let watchlist=new Set(storedList(WATCHLIST_KEY));
 try{
-  if(!localStorage.getItem('yoyo-cross-favorites-v1')){
+  if(!localStorage.getItem('prime-v6-favorites')){
     for(const id of crossFavorites)watchlist.add(id);
     localStorage.setItem(WATCHLIST_KEY,JSON.stringify([...watchlist]));
-    localStorage.setItem('yoyo-cross-favorites-v1','1');
+    localStorage.setItem('prime-v6-favorites','1');
   }
 }catch{
   for(const id of crossFavorites)watchlist.add(id);
@@ -2897,27 +2926,30 @@ function openingRangeAndVwap(candles15){
     vwap:session.reduce((a,c)=>a+((c.h+c.l+c.c)/3)*c.v,0)/volume};
 }
 
-function confirmEntry(candles15,analysis,candles1h,candles4h){
+function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now()){
   if(candles15?.length<110||!candles1h||candles1h.length<95||!candles4h||candles4h.length<95)
     return {confirmed:false,reason:'Insufficient completed 15m/1H/4H candles',checks:{}};
   const last=candles15.at(-1), close=candles15.map(c=>c.c),fast=ema(close,9),slow=ema(close,21);
   const higher=rows=>{const v=rows.map(c=>c.c),f=ema(v,9).at(-1),s=ema(v,21).at(-1),p=v.at(-1);return p>f&&f>s?'LONG':p<f&&f<s?'SHORT':'MIXED';};
   const side=fast.at(-1)>slow.at(-1)?'LONG':fast.at(-1)<slow.at(-1)?'SHORT':'MIXED';
   const isLong=side==='LONG', directional=side!=='MIXED',a=atr(candles15),vr=volumeRatio(candles15),entry=last.c;
-  const structure=isLong?Math.min(...candles15.slice(-6).map(c=>c.l)):Math.max(...candles15.slice(-6).map(c=>c.h));
-  const stop=isLong?Math.min(structure-a*.15,entry-a*1.35):Math.max(structure+a*.15,entry+a*1.35);
-  const risk=Math.abs(entry-stop),riskPct=risk/entry,age=Date.now()-(last.t+900000),opening=openingRangeAndVwap(candles15);
-  const previous=candles15.slice(-6,-1);
+  const h=candles1h.slice(-6),ha=atr(candles1h);
+  const range=rows=>[Math.max(...rows.map(r=>r.h)),Math.min(...rows.map(r=>r.l))];
+  const before=range(h.slice(0,3)),after=range(h.slice(3));
+  const trendStructure=after.every((p,i)=>isLong?p>before[i]:p<before[i]);
+  const stop=isLong?Math.min(range(h)[1]-.1*ha,entry-1.5*ha,entry*.985):Math.max(range(h)[0]+.1*ha,entry+1.5*ha,entry*1.015);
+  const risk=Math.abs(entry-stop),riskPct=risk/entry,age=clock-(last.t+900000),opening=openingRangeAndVwap(candles15);
+  const previous=candles15.slice(-7,-1);
   const checks={
-    trend:directional&&higher(candles1h)===side&&higher(candles4h)===side,
+    trend:directional&&ha>0&&trendStructure&&higher(candles1h)===side&&higher(candles4h)===side,
     volume:Number.isFinite(vr)&&vr>=1.5,
     cross:directional&&Array.from({length:8},(_,i)=>close.length-1-i).some(i=>isLong?fast[i-1]<=slow[i-1]&&fast[i]>slow[i]:fast[i-1]>=slow[i-1]&&fast[i]<slow[i]),
     vwap:opening&&directional?(isLong?entry>opening.vwap:entry<opening.vwap):null,
     opening:opening&&directional?(isLong?entry>opening.orh:entry<opening.orl):null,
     breakout:directional&&(isLong?entry>Math.max(...previous.map(c=>c.h)):entry<Math.min(...previous.map(c=>c.l))),
     candle:directional&&Number.isFinite(a)&&a>0&&(isLong?entry>last.o&&entry>fast.at(-1)&&entry-last.o>=a*.20:entry<last.o&&entry<fast.at(-1)&&last.o-entry>=a*.20),
-    risk:directional&&Number.isFinite(riskPct)&&riskPct>=.015&&riskPct<=.03,
-    fresh:age>=0&&age<=1800000
+    risk:directional&&Number.isFinite(riskPct)&&riskPct>=.015-1e-10&&riskPct<=.03+1e-10,
+    fresh:age>=0&&age<=60000
   };
   const failed=Object.entries(checks).filter(([,v])=>v!==true).map(([k])=>k);
   if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.join(', '),checks};
@@ -3188,7 +3220,7 @@ function renderConfirmed(
 }async function validatePrice(info, signal, candles15){
   if(info.kind !== 'perp' || !['LONG','SHORT'].includes(signal.side)) return false;
   const start=Number(signal.candle)+900000, now=Date.now();
-  if(!Number.isFinite(start)||now<start||now-start>1800000||
+  if(!Number.isFinite(start)||now<start||now-start>60000||
      ![signal.entry,signal.stop,signal.tp1].every(Number.isFinite)) return false;
   // Match the scanner's fail-closed history gate, including the current minute.
   const raw=await api({type:'candleSnapshot',req:{coin:info.coin,interval:'1m',startTime:start,endTime:now}});
@@ -3215,7 +3247,7 @@ function renderConfirmed(
   // If a minute rolled over while fetching the live quote, coverage is no longer complete.
   if(Math.floor(Date.now()/60000)!==Math.floor(now/60000)) return false;
   if(!Number.isFinite(current)||current<=0||!Number.isFinite(notional)||notional<MIN_24H_NOTIONAL||
-     !Number.isFinite(averageRange)||averageRange<=0||age<0||age>1800000) return false;
+     !(Number(context.openInterest)*current>=100000)||!Number.isFinite(averageRange)||averageRange<=0||age<0||age>60000) return false;
   const drift=Math.min(signal.entry*.005,averageRange*.35);
   return Math.abs(current-signal.entry)<=drift&&
     (signal.side==='LONG'?signal.stop<current&&current<signal.tp1:signal.tp1<current&&current<signal.stop);
@@ -3709,7 +3741,7 @@ function renderSRInfo(candles){
   const sr=window.PrimeChartExtras.supportResistance(candles);
   const format=value=>Number.isFinite(value)?fmt(value):'—';
   el.innerHTML='<span class="s">SUPPORT '+format(sr.support)+'</span>'+
-    ' · <span class="r">'+(sr.resistancePotential?'POTENTIAL RESISTANCE ':'RESISTANCE ')+format(sr.resistance)+'</span>';
+    ' · <span class="r">'+'RESISTANCE '+format(sr.resistance)+'</span>';
 }
 function updateChartStatus(analysis,confirmed,timeframe){
   if(!window.PrimeChartExtras)return;
@@ -4359,12 +4391,12 @@ async function analyze(){
 
     if(
       confirmed.confirmed &&
-      !(Number(info.notional) >= MIN_24H_NOTIONAL)
+      !(Number(info.notional) >= MIN_24H_NOTIONAL && info.openInterest>=100000)
     ){
       confirmed = {
         ...confirmed,
         confirmed:false,
-        reason:'24h market volume is below $1M; no entry alert'
+        reason:'Volume or open interest below threshold'
       };
     }
 
@@ -4476,6 +4508,7 @@ async function analyze(){
       `chart ${display}`;
 
     lastSnapshot = {
+      frames:[candles15,candles1h,data.get("4h")],
       candles:
         data.get(display),
       analysis,
@@ -4483,6 +4516,7 @@ async function analyze(){
       timeframe:display,
       confirmed
     };
+    document.getElementById('localNote').textContent=PrimeLab.note(document.getElementById('primeAiLanguage').value,lastSnapshot);
 
   }catch(error){
 
@@ -4588,7 +4622,7 @@ async function checkAlert(){
         candles4h
       );
 
-    if(!signal.confirmed||!(Number(info.notional)>=MIN_24H_NOTIONAL)){
+    if(!signal.confirmed||!(Number(info.notional)>=MIN_24H_NOTIONAL && info.openInterest>=100000)){
       return;
     }
 
@@ -4640,20 +4674,9 @@ async function checkAlert(){
       signal.side
     );
 
-    if(
-      'Notification' in window &&
-      Notification.permission === 'granted'
-    ){
-
-      new Notification(
-        'PRIME TRADE ALERTS PRO · CONFIRMED ENTRY',
-        {
-          body,
-          tag:key
-        }
-      );
-
-    }
+    // OneSignal is the sole system notification path.
+    if(document.getElementById('haptic').checked && navigator.vibrate)
+      navigator.vibrate(signal.side==='LONG'?[120,60,120]:[300]);
 
   }catch(error){
 
@@ -5333,6 +5356,29 @@ setInterval(()=>{
 
   const aiLang=document.getElementById('primeAiLanguage');
   try{const saved=localStorage.getItem('primeAiLanguage');if(['am','en','ti'].includes(saved))aiLang.value=saved;}catch(e){}
+  const element=id=>document.getElementById(id),numInput=id=>element(id).valueAsNumber;
+  const venue=element('instrument'),buzz=element('haptic');
+  venue.onchange=()=>{element('points').hidden=venue.value!=='cme';};
+  element('lab').oninput=()=>{element('sizing').textContent='';element('replayResult').textContent='';};
+  element('sizeBtn').onclick=()=>{
+    try{
+      const r=PrimeLab.risk(numInput('capital'),numInput('riskInput'),numInput('entryInput'),numInput('stopInput'),numInput('costInput'),venue.value==='cme'?numInput('pointValue'):1,venue.value!=='crypto');
+      element('sizing').textContent=r.side+' · '+r.units+' units · estimated loss $'+r.loss.toFixed(2)+' · '+r.targets.map((v,i)=>'TP'+(i+1)+' '+Number(v.toPrecision(9))).join(' · ');
+    }catch(e){element('sizing').textContent=e.message;}
+  };
+  element('runReplay').onclick=()=>{
+    const out=element('replayResult');
+    try{
+      if(!lastSnapshot?.frames)throw Error('Load a Hyperliquid chart first.');
+      const r=PrimeLab.replay(...lastSnapshot.frames,confirmEntry,numInput('costInput'));
+      out.textContent=r.tested?lastSnapshot.id+' · '+r.tested+' evaluations · '+r.trades+' closed · '+r.wins+' wins · '+r.net.toFixed(2)+' R net':'Insufficient aligned history.';
+    }catch(e){out.textContent=e.message;}
+  };
+  buzz.disabled=typeof navigator.vibrate!=='function';
+  if(buzz.disabled)element('hapticStatus').textContent='Unavailable on this browser';
+  try{buzz.checked=!buzz.disabled&&localStorage.getItem('prime-v6-haptic')==='1';}catch{}
+  buzz.onchange=()=>localStorage.setItem('prime-v6-haptic',buzz.checked?'1':'0');
+  aiLang.addEventListener('change',()=>{if(lastSnapshot)element('localNote').textContent=PrimeLab.note(aiLang.value,lastSnapshot);});
   aiLang.addEventListener('change',()=>{try{localStorage.setItem('primeAiLanguage',aiLang.value);}catch(e){}});
   document.getElementById('primeAskChatGPT').addEventListener('click',()=>{
     const status=document.getElementById('primeAiStatus');
@@ -5340,7 +5386,7 @@ setInterval(()=>{
     const lang={am:'Amharic',en:'English',ti:'Tigrinya'}[aiLang.value];
     const snap=lastSnapshot;
     const prompt='Respond in '+lang+'. Analyze this Hyperliquid chart snapshot as research only. Check freshness, trend, support/resistance, EMA9/21, volume, structure and conditional LONG/SHORT/WAIT. Do not invent missing timeframes or entry levels. Market: '+snap.id+'; timeframe: '+snap.timeframe+'; snapshot: '+JSON.stringify({candles:snap.candles.slice(-60),analysis:snap.analysis,confirmed:snap.confirmed});
-    try{navigator.clipboard?.writeText(prompt).then(()=>{status.textContent='Analysis copied. Paste into ChatGPT if needed.';}).catch(()=>{status.textContent='Clipboard unavailable.';});}catch(e){}
+    try{navigator.clipboard?.writeText(prompt).then(()=>{status.textContent='Chart prompt copied. Paste into ChatGPT if needed.';}).catch(()=>{status.textContent='Clipboard unavailable.';});}catch(e){}
     window.open('https://chatgpt.com/?q='+encodeURIComponent(prompt),'_blank','noopener,noreferrer');
   });
   // Timer is based on time boundaries, not synthetic market prices.
