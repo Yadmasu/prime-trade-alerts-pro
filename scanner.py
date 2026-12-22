@@ -376,7 +376,7 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
                 _stream_dirty.discard(key)
         _cache_stats["closed_bar_hits"] += 1
         return cached
-    history_start = now - days * 86_400_000
+    history_start = last_closed + duration - days * 86_400_000
     fetch_start = max(history_start, cached[-1]["t"]) if cached else history_start
     def history_ready():
         latest = _history_cache.get(key)
@@ -389,7 +389,7 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
                 "coin": coin,
                 "interval": interval,
                 "startTime": fetch_start,
-                "endTime": now,
+                "endTime": last_closed + duration - 1,
             },
         }, history_ready=history_ready)
     except HistoryArrived:
@@ -400,8 +400,26 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
     for item in raw or []:
         row = {key: float(item[key]) for key in ("o", "h", "l", "c", "v")}
         row["t"] = int(item["t"])
-        if row["t"] + duration <= now and row["c"] > 0 and row["o"] > 0:
+        if (item.get("s",coin)==coin and item.get("i",interval)==interval and
+            int(item.get("T",row["t"]+duration-1))==row["t"]+duration-1 and
+            row["t"]%duration==0 and row["t"] + duration <= now and
+            all(math.isfinite(v) for v in row.values()) and row["v"]>=0 and
+            0<row["l"]<=min(row["o"],row["c"])<=max(row["o"],row["c"])<=row["h"]):
             unique[row["t"]] = row
+    # A closed period may be temporarily absent from the bulk response.
+    # Retry the exact slot using the same venue, symbol and interval. Never fill forward.
+    if interval=="15m" and last_closed not in unique and len(unique)>=109:
+        single=await post(session, {"type":"candleSnapshot","req":{
+            "coin":coin,"interval":interval,"startTime":last_closed,"endTime":last_closed+duration-1}})
+        if len(single or [])==1:
+            item=single[0]
+            if (item.get("s")==coin and item.get("i")==interval and
+                int(item["t"])==last_closed and int(item["T"])==last_closed+duration-1):
+                bar={k:float(item[k]) for k in ("o","h","l","c","v")}
+                if (all(math.isfinite(x) for x in bar.values()) and bar["v"]>0 and
+                    0<bar["l"]<=min(bar["o"],bar["c"])<=max(bar["o"],bar["c"])<=bar["h"]):
+                    unique[last_closed]=dict(t=last_closed,**bar)
+                    _cache_stats["recovered_closed_bars"]+=1
     rows = sorted(unique.values(), key=lambda row: row["t"])
     if rows and rows[-1]["t"] == last_closed:
         _history_cache[key] = rows
