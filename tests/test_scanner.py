@@ -18,7 +18,7 @@ def candles(count, minutes, rising=True):
 class MarketDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_null_default_marker_preserves_named_dexes(self):
         metadata = [{"universe": [{"name": "TEST", "szDecimals": 2}]},
-                    [{"midPx": "100", "dayNtlVlm": "2000000"}]]
+                    [{"midPx": "100", "openInterest":"5000","dayNtlVlm": "2000000"}]]
         with patch("scanner.post", side_effect=[[None, {"name": "xyz"}], metadata, metadata]) as post:
             markets = await scanner.discover_markets(None)
         self.assertEqual([market.coin for market in markets], ["TEST", "xyz:TEST"])
@@ -106,7 +106,7 @@ class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
             (100,500000,1901,False), (100,2000000,1800,False),
             (100,2000000,4000,False),
         ]:
-            data = [{"universe":[{"name":"TEST"}]},[{"midPx":str(px),"dayNtlVlm":str(notional)}]]
+            data = [{"universe":[{"name":"TEST"}]},[{"midPx":str(px),"openInterest":"5000","dayNtlVlm":str(notional)}]]
             with patch("scanner.untouched_since_confirmation",return_value=True), patch("scanner.post",return_value=data), patch("scanner.time.time",return_value=now):
                 self.assertEqual(await scanner.verify_fresh_signal(None,market,signal),expected)
 

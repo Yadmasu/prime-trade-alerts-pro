@@ -549,7 +549,13 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
                 return market, None
             now_ms = int(time.time() * 1000)
             close_ms = now_ms // 900_000 * 900_000
-            if rows15[-1]["t"] != close_ms - 900_000:
+            if rows15[-1]["t"] < close_ms - 900_000 and now_ms-close_ms < 45000:
+                # Allow for the venue publishing the just-closed bar late. Never synthesize it.
+                await asyncio.sleep(1)
+                rows15 = await candles(session, market.coin, "15m", 13)
+                now_ms = int(time.time()*1000)
+            if len(rows15)<110 or rows15[-1]["t"] != close_ms - 900_000:
+                print(f"Missing closed 15m candle market={market.coin}", flush=True)
                 if diagnostics is not None: diagnostics["stale_15m"] += 1
                 return market, None
             if now_ms - close_ms > DELIVERY_WINDOW * 1000:
@@ -604,7 +610,13 @@ def fmt(value: float, size_decimals:int) -> str:
 
 
 async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
-    title = f"PRIME TRADE ALERTS PRO · GOOD ENTRY · {signal['side']} · {market.coin}"
+    d = {"LONG":1,"SHORT":-1}.get(signal.get("side"),0)
+    entry,stop=signal["entry"],signal["stop"]
+    risk=d*(entry-stop)
+    if not (entry>0 and .015-1e-10<=risk/entry<=.03+1e-10 and
+            all(math.isclose(signal[f"tp{i}"],entry+d*(i+1)*risk) for i in (1,2,3))):
+        return False
+    title = f"PRIME TRADE ALERTS PRO · CONFIRMED · {signal['side']} · {market.coin}"
     body = (
         f"ENTRY {fmt(signal['entry'], market.size_decimals)} | SL {fmt(signal['stop'], market.size_decimals)} | "
         f"TP1 {fmt(signal['tp1'], market.size_decimals)} | TP2 {fmt(signal['tp2'], market.size_decimals)} | "
@@ -653,8 +665,11 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
 
 def load_state() -> dict:
     try:
-        return json.loads(STATE_FILE.read_text())
-    except Exception:
+        state=json.loads(STATE_FILE.read_text())
+        if not isinstance(state,dict):
+            raise ValueError("Invalid receipt state")
+        return state
+    except FileNotFoundError:
         return {}
 
 
@@ -709,6 +724,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             0 <= age <= DELIVERY_WINDOW * 1000
             and math.isfinite(current) and current > 0
             and math.isfinite(notional) and notional >= MIN_24H_NOTIONAL
+            and float(context.get("openInterest") or 0)*current >= 100000
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
             and abs(current - signal["entry"]) <= signal["max_drift"]
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
