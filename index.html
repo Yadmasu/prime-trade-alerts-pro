@@ -1289,6 +1289,24 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 
   <details class="indicator-settings"><summary>Indicators &amp; Fibonacci settings</summary><div class="indicator-switches"><label><input type="checkbox" data-indicator="ema" checked> EMA9 / EMA21</label><label><input type="checkbox" data-indicator="volume" checked> Volume</label><label><input type="checkbox" data-indicator="volma"> Volume SMA20</label><label><input type="checkbox" data-indicator="sr" checked> Support / Resistance</label><label><input type="checkbox" data-indicator="vwap"> UTC Session VWAP</label><label><input type="checkbox" data-indicator="nylevels"> NY AVWAP + ORH/ORL</label><label><input type="checkbox" data-indicator="structure"> BOS / CHOCH</label><label><input type="checkbox" data-indicator="fib"> Fibonacci (clean 0.382 / 0.5 / 0.618)</label><label><input type="checkbox" data-indicator="rsi"> RSI Panel</label><label><input type="checkbox" data-indicator="macd"> MACD Panel</label><label><input type="checkbox" data-indicator="bb"> Bollinger Bands</label></div><label class="mini" for="chartEmaPreset">Chart EMA preset (display only)</label><select id="chartEmaPreset"><option value="9,21" selected>EMA 9 / 21</option><option value="21,89">EMA 21 / 89</option><option value="13,89">EMA 13 / 89</option><option value="20,89">EMA 20 / 89</option><option value="21">EMA 21 only</option><option value="none">Hide EMA</option></select><label class="mini" for="customEmaPeriods">Custom EMA numbers (e.g. 9, 21, 50, 200)</label><input id="customEmaPeriods" type="text" inputmode="numeric" placeholder="9, 21, 50, 200" maxlength="50" aria-label="Custom EMA periods"><button type="button" id="applyCustomEma">Apply EMA</button><button type="button" id="resetCustomEma">Reset EMA</button><p id="emaInputStatus" class="muted mini" aria-live="polite">Enter 1–6 EMA periods between 2 and 500. Display only.</p><p class="muted mini">Display settings only · Confirmation requires EMA9/21 and 15m + 1H + 4H.</p></details>
   <div class="chart-quickbar"><button type="button" id="chartToolsButton">⚙ Tools</button><button type="button" id="chartCleanButton">◉ Clean</button><button type="button" id="chartProButton" aria-pressed="false">◈ Pro</button><button type="button" id="chartExpandButton">⛶ Expand</button></div>
+  <style>
+  #patternToggle,#patternPanel select{width:auto;min-height:44px;font-size:14px;padding:8px 12px;border-radius:9px;border:1px solid #354659;background:#15202c;color:#cad6e2}
+  #patternToggle[aria-pressed=true]{color:#59e0c2;border-color:#339886}
+  #patternPanel{padding:8px 0;font-size:13px;color:#c2d2e2}
+  #patternPanel summary,#patternOptions label{cursor:pointer;min-height:44px;line-height:44px}
+  #patternOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(154px,100%),1fr))}
+  #patternOptions label{display:flex;align-items:center;line-height:1.3;gap:6px}
+  #patternOptions input{width:18px;height:18px;accent-color:#49d3b7}
+  #patternSummary{white-space:pre-line;line-height:1.65;overflow-wrap:anywhere}
+  #patternSummary::first-line{color:#e7efff;font-weight:700}
+  #patternPicker[hidden],#patternPanel[hidden]{display:none!important}
+  </style>
+  <button type="button" id="patternToggle" aria-pressed="false" aria-controls="patternPanel">AI Patterns · Off</button>
+  <div id="patternPanel" hidden>
+    <details><summary>Pattern filters</summary><div id="patternOptions"></div></details>
+    <select id="patternPicker" aria-label="Pattern to display" hidden></select>
+    <div id="patternSummary" role="status"></div>
+  </div>
   <div class="chart-status-strip" aria-live="polite">
     <span id="chartSignalStatus" class="chart-state">WAIT · NO ENTRY</span>
     <span id="chartCandleTimer" class="chart-timer">Candle close —</span>
@@ -1453,6 +1471,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="research.js"></script>
 <script src="ema-cross.js"></script>
+<script src="chart-patterns.js"></script>
 <script src="chart-extras.js?v=v6"></script>
 <script src="share-card.js?v=209a225"></script>
 <script>
@@ -2128,6 +2147,7 @@ function syncButtons(){
 }
 
 function clearChart(){
+  window.PrimePatterns?.bind(null);
   renderPrimeStructurePanel([],null);
 
   const canvas =
@@ -3816,6 +3836,7 @@ function drawChart(
   confirmed=null
 ){
 
+  window.PrimePatterns?.bind(null);
   const host = $('interactiveChart');
   const fallback = $('priceChart');
   renderPrimeStructurePanel(candleData,timeframe);
@@ -4180,6 +4201,7 @@ function drawChart(
     });
 
   liveChartObserver.observe(host);
+  window.PrimePatterns?.bind({chart:liveChart,series:candleSeries,bars:candleData,id,tf:timeframe,format:priceFormatter});
 
   $('chartLegend').innerHTML =
     '<span style="color:#edf5ff;font-weight:900">'+esc(id)+'</span> · '+
