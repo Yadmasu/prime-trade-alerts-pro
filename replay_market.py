@@ -28,7 +28,7 @@ def load(symbol, frame, step, end):
     if bars[-1]['t']+step!=end//step*step: raise ValueError('stale')
     return bars
 
-def evaluate(symbol,end,days=32):
+def replay_inputs(symbol,end,days):
     if type(days) is not int or days<=0 or type(end) is not int or end%900000:
         raise ValueError('invalid replay range')
     m,h,f=[load(symbol,x,t,end) for x,t in [('15m',900000),('1h',3600000),('4h',14400000)]]
@@ -36,6 +36,14 @@ def evaluate(symbol,end,days=32):
     ft=[r['t']+14400000 for r in f]
     start=len(m)-days*96
     if start<13*96: raise ValueError('short history')
+    # load() guarantees continuity. Coverage only increases after this close.
+    first_close=m[start]['t']+900000
+    if bisect_right(ht,first_close)<408 or bisect_right(ft,first_close)<270:
+        raise ValueError('short trend history')
+    return m,h,f,ht,ft,start
+
+def evaluate(symbol,end,days=32):
+    m,h,f,ht,ft,start=replay_inputs(symbol,end,days)
     results=[]
     rates=None
     counters=Counter()
@@ -50,7 +58,6 @@ def evaluate(symbol,end,days=32):
                 counters['low_volume']+=1
                 continue
             hi,fi=bisect_right(ht,ts),bisect_right(ft,ts)
-            if hi<408 or fi<270: raise ValueError("short trend history")
             a=s.confirmed_signal(m[i-1247:i+1],h[hi-408:hi],f[fi-270:fi],counters)
             if not a: continue
             if not s.valid_levels(a): raise ValueError('bad levels')
