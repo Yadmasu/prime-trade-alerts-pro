@@ -776,6 +776,8 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             and 100000 <= float(context.get("openInterest") or 0)*current < math.inf
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
             and abs(current - signal["entry"]) <= signal["max_drift"]
+            # Match replay's entry risk bounds even when the quote is within drift.
+            and .015-1e-10 <= abs(current - signal["stop"]) / current <= .03+1e-10
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
                  else signal["tp1"] < current < signal["stop"])
         )
