@@ -9,7 +9,7 @@ import json
 import math
 import os
 import history as cloud_history
-from entry_rules import clear_path, valid_levels, stop_for, retest_level, complete_frames
+from entry_rules import structure_ok, clear_path, valid_levels, stop_for, retest_level, complete_frames
 import sqlite3
 import time
 import uuid
@@ -312,7 +312,7 @@ def ingest_candle(item, pending, subscribed, now):
     history = _history_cache.get(key)
     if (history and previous and previous["t"] == start - duration
             and history[-1]["t"] == start - 2 * duration):
-        cutoff = now - 13 * 86_400_000
+        cutoff = start - 13 * 86_400_000
         _history_cache[key] = [bar for bar in history if bar["t"] >= cutoff] + [previous]
         _stream_dirty.add(key)
 
@@ -427,6 +427,8 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
                     0<bar["l"]<=min(bar["o"],bar["c"])<=max(bar["o"],bar["c"])<=bar["h"]):
                     unique[last_closed]=dict(t=last_closed,**bar)
                     _cache_stats["recovered_closed_bars"]+=1
+    if history_ready() and last_closed not in unique:
+        return _history_cache[key]
     rows = sorted(unique.values(), key=lambda row: row["t"])
     if rows and rows[-1]["t"] == last_closed:
         _history_cache[key] = rows
@@ -545,7 +547,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     entry = last["c"]
     stop = stop_for(rows1h,side,entry,atr(rows1h))
     if stop is None:
-        return reject("hourly_structure_or_stop")
+        return reject("stop_outside_limit" if structure_ok(rows1h,side) else "hourly_structure")
     risk = abs(entry - stop)
     direction = 1 if side == "LONG" else -1
     if not clear_path(rows1h,side,entry,entry+direction*2*risk):
@@ -566,8 +568,27 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     }
 
 
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def market_slot(semaphore, market):
+    """A stream close arriving during REST recovery must not wait behind the quota."""
+    # Network calls are still limited by the connector and shared weight budget.
+    while not has_current_history(market,"15m",13):
+        try:
+            await asyncio.wait_for(semaphore.acquire(),timeout=.25)
+        except asyncio.TimeoutError:
+            continue
+        try:
+            yield
+        finally:
+            semaphore.release()
+        return
+    yield
+
+
 async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semaphore, market: Market, diagnostics=None):
-    async with semaphore:
+    async with market_slot(semaphore,market):
         try:
             rows15 = await candles(session, market.coin, "15m", 13)
             # These existing requirements depend only on the closed 15m bars.
@@ -776,6 +797,8 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             and 100000 <= float(context.get("openInterest") or 0)*current < math.inf
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
             and abs(current - signal["entry"]) <= signal["max_drift"]
+            # Match replay's entry risk bounds even when the quote is within drift.
+            and .015-1e-10 <= abs(current - signal["stop"]) / current <= .03+1e-10
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
                  else signal["tp1"] < current < signal["stop"])
         )
