@@ -152,7 +152,7 @@ def install(app,path,origin):
     async def asset(req):
         name=req.path[1:] or 'index.html'
         return web.FileResponse(Path(__file__).parent/name,headers={'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})
-    for name in ('','index.html','locale.js','research.js','ema-cross.js','chart-extras.js','share-card.js','confirmed.html','confirmed.js','manifest.webmanifest','icon.svg','OneSignalSDKWorker.js','account.js','account.html'):
+    for name in ('','index.html','locale.js','research.js','ema-cross.js','chart-patterns.js','chart-extras.js','share-card.js','confirmed.html','confirmed.js','manifest.webmanifest','icon.svg','OneSignalSDKWorker.js','account.js','account.html'):
         app.router.add_get('/'+name,asset)
 if __name__=='__main__':
     import sys,getpass
