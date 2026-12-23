@@ -29,17 +29,28 @@ const PrimeLab=(()=>{
   function replay(rows,hours,four,confirm,bps){
     if(!Number.isFinite(bps)||bps<0)throw Error('Check costs.');
     for(const [bars,step] of [[rows,900000],[hours,3600000],[four,14400000]]){
-      if(bars.some((r,i)=>!Number.isFinite(r.t)||i&&r.t-bars[i-1].t!==step))throw Error('Missing or duplicate bars.');
+      if(bars.some((r,i)=>!Number.isInteger(r.t)||r.t%step!==0||
+        ![r.o,r.h,r.l,r.c,r.v].every(Number.isFinite)||r.v<0||r.l<=0||
+        r.l>Math.min(r.o,r.c)||r.h<Math.max(r.o,r.c)||i&&r.t-bars[i-1].t!==step))throw Error('Missing or duplicate bars.');
     }
+    const rejected={};
+    const reject=key=>{rejected[key]=(rejected[key]||0)+1;};
     let tested=0, trades=0, wins=0,net=0,peak=0,drawdown=0,fees=0,losses=0;
-    for(let i=109;i<rows.length-1;i++){
+    for(let i=109;i<rows.length;i++){
       const now=rows[i].t+900000,h=hours.filter(b=>b.t+3600000<=now),f=four.filter(b=>b.t+14400000<=now);
       if(h.length<95||f.length<95)continue;
       tested++;
       const s=confirm(rows.slice(0,i+1),{},h,f,now);
-      if(!s.confirmed)continue;
+      if(!s.confirmed){
+        const failed=Object.entries(s.checks||{}).find(([,value])=>value!==true);
+        reject(failed?.[0]||'history');
+        continue;
+      }
+      if(i+16>=rows.length){reject('incomplete');continue;}
       const d=s.side==='LONG'?1:-1,entry=rows[i+1].o,r=d*(entry-s.stop);
-      if(r/entry<.015||r/entry>.03||Math.abs(entry-s.entry)>Math.min(s.entry*.005,s.a*.35))continue;
+      if(r/entry<.015-1e-10||r/entry>.03+1e-10||Math.abs(entry-s.entry)>Math.min(s.entry*.005,s.a*.35)){
+        reject('fill');continue;
+      }
       let exit, j=i+1;
       for(;j<=Math.min(i+16,rows.length-1);j++){
         const b=rows[j];
@@ -48,10 +59,11 @@ const PrimeLab=(()=>{
         if(j===i+16)exit=b.c;
       }
       if(exit===undefined)break;
-      const result=(d*(exit-entry)-entry*bps/10000)/r;
-      trades++; wins+=Number(result>0); net+=result; losses+=Number(result<0); fees+=entry*bps/10000/r; peak=Math.max(peak,net); drawdown=Math.max(drawdown,peak-net); i=Math.min(i+16,j);
+      const cost=(entry+exit)*bps/20000;
+      const result=(d*(exit-entry)-cost)/r;
+      trades++; wins+=Number(result>0); net+=result; losses+=Number(result<0); fees+=cost/r; peak=Math.max(peak,net); drawdown=Math.max(drawdown,peak-net); i=Math.min(i+16,j);
     }
-    return {tested,trades,wins,net,losses,fees,drawdown};
+    return {tested,trades,wins,net,losses,fees,drawdown,rejected};
   }
   const contracts=Object.freeze({ES:50,MES:5,NQ:20,MNQ:2,GC:100,MGC:10,CL:1000,MCL:100,YM:5,MYM:.5,RTY:50,M2K:5});
   return {risk,note,replay,held,contracts};

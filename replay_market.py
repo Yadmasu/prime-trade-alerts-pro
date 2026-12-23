@@ -29,6 +29,8 @@ def load(symbol, frame, step, end):
     return bars
 
 def evaluate(symbol,end,days=32):
+    if type(days) is not int or days<=0 or type(end) is not int or end%900000:
+        raise ValueError('invalid replay range')
     m,h,f=[load(symbol,x,t,end) for x,t in [('15m',900000),('1h',3600000),('4h',14400000)]]
     ht=[r['t']+3600000 for r in h]
     ft=[r['t']+14400000 for r in f]
@@ -41,8 +43,10 @@ def evaluate(symbol,end,days=32):
     with patch.object(s.time,'time',lambda:ts/1000):
         for i in range(start,len(m)):
             ts=m[i]['t']+900000
-            if i<=last_exit: continue
-            if s.volume_ratio(m[i-20:i+1])<1.5:
+            if i<=last_exit:
+                counters['position_open']+=1
+                continue
+            if not s.volume_ratio(m[i-20:i+1])>=s.MIN_VOLUME_RATIO:
                 counters['low_volume']+=1
                 continue
             hi,fi=bisect_right(ht,ts),bisect_right(ft,ts)
@@ -52,7 +56,7 @@ def evaluate(symbol,end,days=32):
             if not s.valid_levels(a): raise ValueError('bad levels')
             if i+16>=len(m):
                 counters['incomplete_exit_window']+=1
-                break
+                continue
             if rates is None:
                 rates={}
                 for row in json.loads(Path(symbol+'-funding.json').read_text()):
@@ -66,6 +70,8 @@ def evaluate(symbol,end,days=32):
                 continue
             results.append(dict(symbol=symbol,ts=ts,side=a['side'],**trade))
             last_exit=i+trade['bars']
-    return dict(symbol=symbol,counts=counters,trades=results,performance=costs.stats(results))
+    decisions=sum(counters.values())+len(results)
+    if decisions!=days*96: raise RuntimeError('unaccounted decisions')
+    return dict(symbol=symbol,decisions=decisions,counts=counters,trades=results,performance=costs.stats(results))
 if __name__=='__main__':
     print(json.dumps(evaluate(sys.argv[1],int(sys.argv[2]),int(sys.argv[3]) if len(sys.argv)>3 else 32)))

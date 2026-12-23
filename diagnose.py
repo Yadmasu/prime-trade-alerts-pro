@@ -37,7 +37,7 @@ def audit(symbol,end,days):
                 else:detail['no_simultaneous_ema21_hold']+=1
                 break
             else:detail['no_prior_breakout']+=1
-        elif diag['hourly_structure_or_stop']:
+        elif diag['hourly_structure'] or diag['stop_outside_limit']:
             detail['risk_over_limit' if structure_ok(hours,side) else 'hourly_structure']+=1
         elif diag['opposing_daily_extreme']:detail['opposing_extreme']+=1
     return detail

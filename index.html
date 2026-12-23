@@ -5430,7 +5430,11 @@ setInterval(()=>{
     try{
       if(!lastSnapshot?.frames)throw Error('Load a Hyperliquid chart first.');
       const r=PrimeLab.replay(...lastSnapshot.frames,confirmEntry,numInput('costInput'));
+      const details=Object.entries(r.rejected).sort((a,b)=>b[1]-a[1])
+        .map(([key,n])=>key+' '+n).join(' · ');
       out.textContent=r.tested&&!r.trades?lastSnapshot.id+' · '+r.tested+' evaluations · No closed trades. Performance unavailable.':r.tested?lastSnapshot.id+' · '+r.tested+' evaluations · '+r.trades+' closed · '+r.wins+' wins · '+r.losses+' losses · '+r.net.toFixed(2)+' R net · '+r.fees.toFixed(2)+' R costs · '+r.drawdown.toFixed(2)+' R max drawdown':'Insufficient aligned history.';
+      if(details)out.textContent+=' • First failed check per evaluation · '+details;
+      if(r.tested)out.textContent+=' • 15m simulation with estimated costs. Historical liquidity and OI unverified.';
     }catch(e){out.textContent=e.message;}
   };
   buzz.disabled=typeof navigator.vibrate!=='function';

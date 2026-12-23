@@ -9,7 +9,7 @@ import json
 import math
 import os
 import history as cloud_history
-from entry_rules import clear_path, valid_levels, stop_for, retest_level, complete_frames
+from entry_rules import structure_ok, clear_path, valid_levels, stop_for, retest_level, complete_frames
 import sqlite3
 import time
 import uuid
@@ -545,7 +545,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     entry = last["c"]
     stop = stop_for(rows1h,side,entry,atr(rows1h))
     if stop is None:
-        return reject("hourly_structure_or_stop")
+        return reject("stop_outside_limit" if structure_ok(rows1h,side) else "hourly_structure")
     risk = abs(entry - stop)
     direction = 1 if side == "LONG" else -1
     if not clear_path(rows1h,side,entry,entry+direction*2*risk):
