@@ -57,7 +57,8 @@
     "anchored_VWAP": 296,
     "opening_range_breakout": 374,
     "strong_close": 20,
-    "hourly_structure_or_stop": 12,
+    "hourly_structure": 10,
+    "stop_outside_limit": 2,
     "opposing_daily_extreme": 2
   },
   "hourly_breakdown": {

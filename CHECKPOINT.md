@@ -8,8 +8,8 @@ Commit b2d8aa9e16c263ed676b86114b6299ea39839662. PRIME now checks stop distance 
 
 Replay and diagnostics now share replay_inputs and check 15m, hourly and four-hour coverage before filtering. Five missing-history cases were previously accepted. All eight synthetic cases now pass in tests/test_replay_history.py. No thresholds changed.
 
-## Resume here
+## Replay and coverage
 
-Next use the existing 39-market dataset if available to reconcile 127,296 decisions with diagnose and replay results. The quote fix does not explain zero qualifying trades.
+Reran 39 markets, 127296 decisions. See research/strict-window-34d.json. The two remaining shorts had a 24-hour low before TP1 (XMR and xyz:NVDA). Zero trades. No historical profitability estimate. Both Python and browser confirmation logic agree. Keep thresholds unchanged.
 
-Preserve the separate V6 integration branch staging/prime-v6-20261222 (ed61613). Remaining work includes Bot 1 and Bot 3 Telegram verification, V6 integration and production acceptance, Early Coin Finder and Solana verification, then Railway stability before Vultr retirement. Consolidate any access needs. Do not repeat passed checks without relevant changes.
+At 12:15 UTC PRIME deferred 15 markets and staging deferred 26. Streamed closes now bypass queued history requests. Test the next close on Railway before claiming complete coverage. The scanner remains in dry run. V5 stays separate. Telegram tests require the verified channel and a single TELEGRAM_TEST_ID on each service. Do not resend the PRIME iPhone test. External evidence, verified wallet list and licensed stock and futures feeds remain missing. Leave Vultr running pending reconciliation.

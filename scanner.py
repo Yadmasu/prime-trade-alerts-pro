@@ -312,7 +312,7 @@ def ingest_candle(item, pending, subscribed, now):
     history = _history_cache.get(key)
     if (history and previous and previous["t"] == start - duration
             and history[-1]["t"] == start - 2 * duration):
-        cutoff = now - 13 * 86_400_000
+        cutoff = start - 13 * 86_400_000
         _history_cache[key] = [bar for bar in history if bar["t"] >= cutoff] + [previous]
         _stream_dirty.add(key)
 
@@ -427,6 +427,8 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
                     0<bar["l"]<=min(bar["o"],bar["c"])<=max(bar["o"],bar["c"])<=bar["h"]):
                     unique[last_closed]=dict(t=last_closed,**bar)
                     _cache_stats["recovered_closed_bars"]+=1
+    if history_ready() and last_closed not in unique:
+        return _history_cache[key]
     rows = sorted(unique.values(), key=lambda row: row["t"])
     if rows and rows[-1]["t"] == last_closed:
         _history_cache[key] = rows
@@ -566,8 +568,27 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     }
 
 
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def market_slot(semaphore, market):
+    """A stream close arriving during REST recovery must not wait behind the quota."""
+    # Network calls are still limited by the connector and shared weight budget.
+    while not has_current_history(market,"15m",13):
+        try:
+            await asyncio.wait_for(semaphore.acquire(),timeout=.25)
+        except asyncio.TimeoutError:
+            continue
+        try:
+            yield
+        finally:
+            semaphore.release()
+        return
+    yield
+
+
 async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semaphore, market: Market, diagnostics=None):
-    async with semaphore:
+    async with market_slot(semaphore,market):
         try:
             rows15 = await candles(session, market.coin, "15m", 13)
             # These existing requirements depend only on the closed 15m bars.
