@@ -1076,7 +1076,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 </style>
 <div style="padding:12px 0;border-bottom:1px solid #30445e">
 <strong>System health</strong>
-<output id="labHealth">Checking this device…</output>
+<output id="serverStatus" aria-live="polite"></output><output id="labHealth">Checking this device…</output>
 <span class="muted mini"><a href="./account.html" style="color:#67e8c7">Scanner health and private history</a> · Device delivery unverified</span>
 </div>
 <div class="fields">
@@ -5397,8 +5397,8 @@ setInterval(()=>{
   element('sizeBtn').onclick=()=>{
     try{
       const r=PrimeLab.risk(numInput('capital'),numInput('riskInput'),numInput('entryInput'),numInput('stopInput'),numInput('costInput'),venue.value==='cme'?Number(PrimeLab.contracts[contract.value]):1,venue.value!=='crypto');
-      element('sizing').textContent=r.side+' · '+r.units+' units · estimated loss $'+r.loss.toFixed(2)+' · '+r.targets.map((v,i)=>'TP'+(i+1)+' '+Number(v.toPrecision(9))).join(' · ');
-    }catch(e){element('sizing').textContent=e.message;}
+      element('sizing').textContent=r.side+' · '+r.units+({en:' units · estimated loss $',am:' ክፍሎች · የተገመተ ኪሳራ $',ti:' ክፋላት · ግምታዊ ክሳራ $'}[ui.value])+r.loss.toFixed(2)+' · '+r.targets.map((v,i)=>'TP'+(i+1)+' '+Number(v.toPrecision(9))).join(' · ');
+    }catch(e){element('sizing').textContent={en:e.message,am:'ግቤቶቹንና የኪሳራ ገደቡን ያረጋግጡ።',ti:'ዝኣተዉ ቁጽርታትን ደረት ክሳራን ኣረጋግጹ።'}[ui.value];}
   };
   element('runReplay').onclick=()=>{
     const out=element('replayResult');
@@ -5437,6 +5437,7 @@ setInterval(()=>{
   });
 })();
 </script>
+<script src="locale.js"></script>
 </body>
 </html>
 

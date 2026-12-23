@@ -8,21 +8,29 @@ a,strong{color:#66e2c5}a{text-decoration:none}h1{letter-spacing:-.04em}p,small{c
 section,form,article{background:#111d30;border:1px solid #283954;border-radius:16px;padding:18px;margin:16px 0;overflow-wrap:anywhere}
 input,button{box-sizing:border-box;padding:12px;font:inherit;border:1px solid #40546d;border-radius:10px;background:#0b1423;color:inherit}
 input{width:100%;margin:6px 0 16px}button{color:#081425;background:#66e2c5;font-weight:650;cursor:pointer}
-output{display:block}b{font-variant-numeric:tabular-nums}article{white-space:pre-line}
+output{display:block;overflow-wrap:anywhere}select{font-size:16px;min-height:44px}summary{cursor:pointer}button{max-width:100%}b{font-variant-numeric:tabular-nums}article{white-space:pre-line}
 </style>
 <a href="./">← PRIME TRADE ALERTS PRO</a>
 <h1 id="title">Signal ledger</h1>
 <select id="language" aria-label="Language"><option value="en">English</option><option value="am">አማርኛ</option><option value="ti">ትግርኛ</option></select>
 <form id="login" method="post"><label><span id="userLabel">Account</span><input required autocomplete="username" id="user"></label>
 <label><span id="passLabel">Password</span><input type="password" required autocomplete="current-password" id="pw"></label><button id="submit">Sign in</button></form>
+<details id="forgot"><summary id="help">Recover account</summary>
+<form id="recover" method="post">
+<label><span id="accountName">Account</span><input required autocomplete="username" id="reUser"></label>
+<label><span id="tokenLabel">Recovery code</span><input required autocomplete="off" id="token" type="password"></label>
+<label><span id="reLabel">New password · 14–128 characters</span><input required autocomplete="new-password" id="replacement" type="password" minlength="14" maxlength="128"></label>
+<button id="resetBtn">Reset password</button></form></details>
 <output id="status" role="status"></output>
 <div hidden id="panel"><button id="refresh">Refresh</button> <button id="logout">Sign out</button>
 <section><strong id="health"></strong><h2 id="summary"></h2><p id="stats"></p>
 <small>Last 100 provider acceptances. Receipt on a phone and actual fills are unverified. Simulation begins with the next full minute, assumes entry at the alert price and exits in full at SL or TP3. Costs assume 20 bps round trip. Drawdown uses cumulative closed R. Open, missing and ambiguous results are excluded.</small></section>
-<details><summary>Account settings · Preview · Billing off</summary><p id="access"></p>
-<form id="change" method="post"><label>Current password<input id="old" type="password" autocomplete="current-password" required></label>
-<label>New password · 14–128 characters<input id="new" type="password" autocomplete="new-password" minlength="14" maxlength="128" required></label>
-<button>Change password and sign out everywhere</button></form></details>
+<details><summary id="settings">Account settings · Preview · Billing off</summary><p id="access"></p>
+<form id="change" method="post"><label><span id="curLabel">Current password</span><input id="old" type="password" autocomplete="current-password" required></label>
+<label><span id="newLabel">New password · 14–128 characters</span><input id="new" type="password" autocomplete="new-password" minlength="14" maxlength="128" required></label>
+<button id="update">Change password and sign out everywhere</button></form>
+<form id="generate" method="post"><label><span id="confirm">Current password</span><input id="confirmPw" type="password" autocomplete="current-password" required></label>
+<button id="createCode">Replace recovery code · 90 days</button><output id="secret"></output></form></details>
 <div id="rows"></div></div>
 <p id="risk">Trading can result in loss of capital. Research only. No automatic trading or charges.</p>
 <small>Invite-only preview. Account IDs and salted password hashes are stored on the server. Sessions expire after one hour. The shared ledger contains signal levels and times, retained for up to a year subject to cleanup. Chart preferences and device history remain in browser storage. Charts contact Hyperliquid and external scripts. Push uses OneSignal.</small>

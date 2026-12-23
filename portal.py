@@ -10,6 +10,7 @@ def connect(path):
     CREATE TABLE IF NOT EXISTS members(name TEXT PRIMARY KEY,salt BLOB,hash BLOB,plan TEXT DEFAULT 'preview' CHECK(plan IN ('preview','suspended')));
     CREATE TABLE IF NOT EXISTS access_events(event_id TEXT PRIMARY KEY,name TEXT NOT NULL,revision INTEGER NOT NULL,expires INTEGER,action TEXT NOT NULL,UNIQUE(name,revision));
     CREATE INDEX IF NOT EXISTS access_revision ON access_events(name,revision DESC);
+    CREATE TABLE IF NOT EXISTS recovery(name TEXT PRIMARY KEY,code BLOB,expires INTEGER);
     CREATE TABLE IF NOT EXISTS sessions(id BLOB PRIMARY KEY,name TEXT,expires INTEGER);
     """)
     return db
@@ -25,6 +26,7 @@ def provision(path,name,password):
     with closing(connect(Path(path).with_suffix(".members.sqlite3"))) as db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('INSERT INTO members(name,salt,hash) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET salt=excluded.salt,hash=excluded.hash',(name,salt,digest))
+        db.execute('DELETE FROM recovery WHERE name=?',(name,))
         db.execute('DELETE FROM sessions WHERE name=?',(name,))
         db.commit()
 
@@ -43,6 +45,7 @@ def entitlement(path,name,event_id,revision,action,expires=None):
             return False
         db.execute('INSERT INTO access_events VALUES (?,?,?,?,?)',(event_id,name,revision,expires,action))
         db.execute('UPDATE members SET plan=? WHERE name=?',('preview' if action=='grant' else 'suspended',name))
+        db.execute('DELETE FROM recovery WHERE name=?',(name,))
         db.execute('DELETE FROM sessions WHERE name=?',(name,))
         db.commit()
         return True
@@ -58,6 +61,22 @@ def install(app,path,origin):
     cookie='__Host-prime'
     attempts=[]
     lock=asyncio.Lock()
+    import recovery
+    recovery.install(app,accounts,origin,lock,derive)
+    async def health(req):
+        def latest_scan():
+            with closing(sqlite3.connect(path,timeout=2)) as db:
+                db.row_factory=sqlite3.Row
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scans'").fetchone():return None
+                row=db.execute('SELECT at,markets,deferred,dry FROM scans ORDER BY at DESC LIMIT 1').fetchone()
+                return dict(row) if row else None
+        try:
+            scan=await asyncio.to_thread(latest_scan)
+        except sqlite3.Error:
+            scan=None
+        status='stale' if not scan or not 0<=time.time()-scan['at']<=180 else 'partial' if scan['deferred'] else 'current'
+        return web.json_response(dict(status=status,scan=scan,billing=False),headers={'Cache-Control':'no-store'})
+    app.router.add_get('/api/health',health)
     def digest(raw): return hashlib.sha256(raw.encode()).digest()
     async def session(req):
         if req.method=='POST' and (req.headers.get('Origin')!=origin or req.content_type!='application/json'):
@@ -98,6 +117,7 @@ def install(app,path,origin):
                         AND EXISTS(SELECT 1 FROM sessions WHERE id=? AND expires>?)""",
                         (salt,replacement,name,candidate,sid,int(time.time()))).rowcount:
                         raise web.HTTPUnauthorized()
+                    db.execute("DELETE FROM recovery WHERE name=?",(name,))
                     db.execute("DELETE FROM sessions WHERE name=?",(name,))
                     db.commit()
                     res=web.json_response({},headers={'Cache-Control':'no-store'})
@@ -132,7 +152,7 @@ def install(app,path,origin):
     async def asset(req):
         name=req.path[1:] or 'index.html'
         return web.FileResponse(Path(__file__).parent/name,headers={'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})
-    for name in ('','index.html','research.js','ema-cross.js','chart-extras.js','share-card.js','confirmed.html','confirmed.js','manifest.webmanifest','icon.svg','OneSignalSDKWorker.js','account.js','account.html'):
+    for name in ('','index.html','locale.js','research.js','ema-cross.js','chart-extras.js','share-card.js','confirmed.html','confirmed.js','manifest.webmanifest','icon.svg','OneSignalSDKWorker.js','account.js','account.html'):
         app.router.add_get('/'+name,asset)
 if __name__=='__main__':
     import sys,getpass

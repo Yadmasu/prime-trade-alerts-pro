@@ -8,13 +8,15 @@ const words=()=>labels[el('language').value];
 let timer,version=0;
 function reset(){
  el("change").reset();
+ el("recover").reset();el("generate").reset();el("secret").textContent='';
+ el("forgot").hidden=false;
  clearTimeout(timer);
  el('panel').hidden=true;el('login').hidden=false;el('rows').replaceChildren();
  for(const k of ['stats','health','summary','status'])el(k).textContent='';
 }
 async function request(path,data){
  const res=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{cache:'no-store'});
- if(!res.ok)throw Error(res.status===401?words()[8]:res.status===429?'Too many attempts. Wait one minute.':'Service unavailable');
+ if(!res.ok)throw Error(res.status===401?words()[8]:res.status===429?tr('Too many attempts. Wait one minute.','አንድ ደቂቃ ይጠብቁ።','ሓደ ደቒቕ ተጸበዩ።'):tr('Service unavailable','አገልግሎቱ አይገኝም','ኣገልግሎት የለን'));
  return res.json();
 }
 async function show(){
@@ -22,7 +24,7 @@ async function show(){
  try{
   const d=await request('dashboard');
   if(n!==version)return;
-  reset();el('login').hidden=true;el('panel').hidden=false;
+  reset();el('forgot').hidden=true;el('login').hidden=true;el('panel').hidden=false;
   el('access').textContent=d.access.expires?'Preview ends '+new Date(d.access.expires*1000).toLocaleString():'Invitation access · No recurring charges';
   const s=d.scans[0],p=d.performance;
   el('health').textContent=s?(Date.now()/1000-s.at>180?'STALE · ':'')+(s.dry?'DRY RUN':'Scanner')+' · '+s.markets+' eligible · '+(s.deferred??'unknown')+' deferred · '+new Date(s.at*1000).toLocaleString():'No scanner evidence';
@@ -33,11 +35,14 @@ async function show(){
    card.textContent=[e.symbol+' · '+e.side+' · '+new Date(e.at*1000).toISOString(),'Entry '+e.entry+' · SL '+e.stop,'TP1 '+e.tp1+' · TP2 '+e.tp2+' · TP3 '+e.tp3,e.replay?.outcome.status||'Pending'].join('\n');
    el('rows').append(card);
   }
-  timer=setTimeout(()=>{if(el('change').parentElement.open){timer=setTimeout(show,60000);}else show();},60000);
+  timer=setTimeout(function tick(){if(el('change').parentElement.open){timer=setTimeout(tick,60000);}else show();},60000);
  }catch(e){if(n===version){reset();el('status').textContent=e.message;}}
 }
 el('language').onchange=()=>{
  document.documentElement.lang=el('language').value;
+ try{localStorage.setItem('primeAiLanguage',document.documentElement.lang);}catch{}
+ for(const [id,str] of Object.entries(extra))el(id).textContent=str[langIndex()];
+
  ['title','userLabel','passLabel','submit','refresh','logout','risk'].forEach((k,i)=>el(k).textContent=words()[i]);show();
 };
 el('login').onsubmit=async e=>{
@@ -58,7 +63,37 @@ el('change').onsubmit=async e=>{
  version++;
  try{
   await request('password',{password:el('old').value,new:el('new').value});
-  reset();el('status').textContent='Password updated. Sign in again.';
- }catch(error){el('status').textContent='Password change failed. Check your current password and session.';}
+  reset();el('status').textContent=tr('Password updated. Sign in again.','የይለፍ ቃሉ ተቀይሯል። እንደገና ይግቡ።','መሕለፊ ቃል ተቐይሩ። ዳግማይ እተዉ።');
+ }catch(error){el('status').textContent=tr('Check your password and session.','የይለፍ ቃሉን ያረጋግጡ።','መሕለፊ ቃል ኣረጋግጹ።');}
  finally{el('change').reset();}
 };
+const langIndex=()=>Math.max(0,['en','am','ti'].indexOf(el('language').value));
+const tr=(...a)=>a[langIndex()];
+const current=['Current password','የአሁኑ የይለፍ ቃል','ሕጂ ዘሎ መሕለፊ ቃል'];
+const nextPassword=['New password · 14–128 characters','አዲስ የይለፍ ቃል · 14–128 ፊደላት','ሓድሽ መሕለፊ ቃል · 14–128 ፊደላት'];
+const extra={
+ help:['Recover account','መለያ መመለሻ','መለለዪ ምምላስ'],
+ accountName:['Account','መለያ','መለለዪ'],
+ tokenLabel:['Recovery code','የመመለሻ ኮድ','ናይ ምምላስ ኮድ'],
+ reLabel:nextPassword,newLabel:nextPassword,curLabel:current,confirm:current,
+ resetBtn:['Reset password','የይለፍ ቃል ቀይር','መሕለፊ ቃል ቀይር'],
+ settings:['Account settings · Preview · Billing off','የመለያ ቅንብሮች · ክፍያ የለም','ቅጥዕታት መለለዪ · ክፍሊት የለን'],
+ update:['Change password and sign out everywhere','የይለፍ ቃል ቀይርና ከሁሉም ውጣ','መሕለፊ ቃል ቀይርን ካብ ኩሉ ውጻእን'],
+ createCode:['Replace recovery code · 90 days','አዲስ የመመለሻ ኮድ · 90 ቀናት','ሓድሽ ናይ ምምላስ ኮድ · 90 መዓልቲ']
+};
+el('generate').onsubmit=async e=>{
+ e.preventDefault();const n=++version;
+ try{
+  const data=await request('code',{password:el('confirmPw').value});
+  if(n===version)el('secret').textContent=tr('Save privately. Single use. ','በግል ያስቀምጡ። ለአንድ ጊዜ ብቻ። ','ብሕታዊ ጌርኩም ኣቐምጡ። ንሓደ ግዜ ጥራይ። ')+data.code;
+ }catch(err){el('secret').textContent=err.message;}finally{el('generate').reset();}
+};
+el('recover').onsubmit=async e=>{
+ e.preventDefault();version++;
+ try{
+  await request('recover',{name:el('reUser').value,code:el('token').value.trim(),password:el('replacement').value});
+  reset();el('forgot').open=false;el('status').textContent=words()[3];
+ }catch{el('status').textContent=tr('Check the code and account.','ኮዱንና መለያውን ያረጋግጡ።','ኮድን መለለይን ኣረጋግጹ።');}
+ finally{el('recover').reset();}
+};
+try{const lang=localStorage.getItem('primeAiLanguage');if(['am','ti'].includes(lang)){el('language').value=lang;el('language').onchange();}}catch{}
