@@ -2643,6 +2643,7 @@ async function candles(
 
   for(const item of raw || []){
 
+    if(!item || (item.s!=null && item.s!==coin) || (item.i!=null && item.i!==interval))continue;
     const candle = {
       t:+item.t,
       o:+item.o,
@@ -2663,10 +2664,12 @@ async function candles(
 
     if(
       valid &&
-      candle.t+duration <= Date.now() &&
-      candle.h >= candle.l &&
-      candle.c > 0 &&
-      candle.o > 0
+      Number.isSafeInteger(candle.t) && candle.t>0 &&
+      (interval==='1M' ? Date.UTC(new Date(candle.t).getUTCFullYear(),new Date(candle.t).getUTCMonth()+1,1) : candle.t+duration) <= now &&
+      (item.T==null || (Number.isSafeInteger(+item.T) && +item.T>=candle.t && +item.T<now)) &&
+      candle.h >= Math.max(candle.o,candle.c) &&
+      candle.l <= Math.min(candle.o,candle.c) &&
+      candle.l > 0 && candle.v >= 0
     ){
 
       unique.set(

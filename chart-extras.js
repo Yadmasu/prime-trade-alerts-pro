@@ -65,11 +65,18 @@
     }
     return {label:'WAIT · NO ENTRY',kind:'wait'};
   }
+  function nextBoundary(tf,t){
+    const d=new Date(t);
+    if(tf==='1M')return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1);
+    if(tf==='1w')return Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()+7-(d.getUTCDay()+6)%7);
+    return NaN;
+  }
   function candleCountdown(timeframe,now=Date.now()){
     const ms={'1m':60000,'5m':300000,'15m':900000,'1h':3600000,
       '4h':14400000,'1d':86400000}[timeframe];
-    if(!ms||!Number.isFinite(now))return null;
-    const remaining=ms-(now%ms);
+    if(!Number.isFinite(now))return null;
+    const remaining=ms?ms-(now%ms):nextBoundary(timeframe,now)-now;
+    if(!Number.isFinite(remaining)||remaining<=0)return null;
     const seconds=Math.ceil(remaining/1000);
     return {remainingMs:remaining,label:
       String(Math.floor(seconds/3600)).padStart(2,'0')+':'+
