@@ -9,7 +9,7 @@ import json
 import math
 import os
 import history as cloud_history
-from entry_rules import stop_for, retest_level, complete_frames
+from entry_rules import clear_path, valid_levels, stop_for, retest_level, complete_frames
 import sqlite3
 import time
 import uuid
@@ -24,7 +24,7 @@ import aiohttp
 
 HL_API = "https://api.hyperliquid.xyz/info"
 ONESIGNAL_API = "https://api.onesignal.com/notifications"
-APP_URL = "https://yadmasu.github.io/prime-trade-alerts-pro/"
+APP_URL = os.getenv("PRIME_ORIGIN","https://yadmasu.github.io/prime-trade-alerts-pro").rstrip("/")+"/"
 APP_ID = os.getenv("ONESIGNAL_APP_ID", "79e44e90-939e-4b66-ab64-4012c91d044a")
 IPHONE_SUBSCRIPTION_ID = os.getenv("ONESIGNAL_SUBSCRIPTION_ID", "").strip()
 REST_KEY = os.getenv("ONESIGNAL_REST_API_KEY", "")
@@ -100,7 +100,7 @@ async def extend_cooldown(seconds):
     # Every request already consults this shared deadline before reserving weight.
     await asyncio.to_thread(reserve_budget, 0, seconds)
 MIN_VOLUME_RATIO = max(1.5, float(os.getenv("MIN_VOLUME_RATIO", "1.5")))
-MIN_24H_NOTIONAL = float(os.getenv("MIN_24H_NOTIONAL", "1000000"))
+MIN_24H_NOTIONAL = max(1000000, float(os.getenv("MIN_24H_NOTIONAL", "1000000")))
 MAX_SIGNAL_AGE = int(os.getenv("MAX_SIGNAL_AGE_SECONDS", "1800"))
 DELIVERY_WINDOW = min(60, MAX_SIGNAL_AGE)
 BTC_EXCLUDED = os.getenv("BTC_EXCLUDED", "false").lower() == "true"
@@ -254,7 +254,8 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
             coin = f"{dex}:{name}" if dex and ":" not in name else name
             mid = float(context.get("midPx") or context.get("markPx") or 0)
             notional = float(context.get("dayNtlVlm") or 0)
-            if name and math.isfinite(mid) and mid > 0:
+            oi = float(context.get("openInterest") or 0)*mid
+            if name and math.isfinite(mid) and mid > 0 and math.isfinite(oi) and oi>=100000:
                 markets.append(Market(coin, notional, mid, int(asset["szDecimals"])))
     return markets
 
@@ -533,7 +534,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     if not strong_close:
         return reject('strong_close')
 
-    if retest_level(rows15,side) is None:
+    if retest_level(rows15,side,ema21_15) is None:
         return reject("no_held_retest")
     if not complete_frames(rows15,rows1h,rows4h,time.time()*1000):
         return reject("unclosed_or_gapped_history")
@@ -543,7 +544,11 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
         return reject("hourly_structure_or_stop")
     risk = abs(entry - stop)
     direction = 1 if side == "LONG" else -1
+    if not clear_path(rows1h,side,entry,entry+direction*2*risk):
+        return reject("opposing_daily_extreme")
+    # Same two strength bonuses as the browser, after mandatory confirmation.
     return {
+        "quality": 8+int(vr>=2)+int(abs(last["c"]-last["o"])>=average_range),
         "side": side,
         "candle": last["t"],
         "entry": entry,
@@ -629,6 +634,8 @@ def fmt(value: float, size_decimals:int) -> str:
 
 
 async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
+    if not valid_levels(signal):
+        return False
     d = {"LONG":1,"SHORT":-1}.get(signal.get("side"),0)
     entry,stop=signal["entry"],signal["stop"]
     risk=d*(entry-stop)
@@ -641,6 +648,8 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
         f"TP1 {fmt(signal['tp1'], market.size_decimals)} | TP2 {fmt(signal['tp2'], market.size_decimals)} | "
         f"TP3 {fmt(signal['tp3'], market.size_decimals)} | VOL {signal['volume']:.2f}×"
     )
+    if "candle" in signal:
+        body += " | " + datetime.fromtimestamp(signal["candle"]/1000+900, timezone.utc).strftime("%m-%d %H:%M UTC")
     if DRY_RUN:
         if not await verify_fresh_signal(session, market, signal):
             return False
@@ -753,7 +762,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             0 <= age <= DELIVERY_WINDOW * 1000
             and math.isfinite(current) and current > 0
             and math.isfinite(notional) and notional >= MIN_24H_NOTIONAL
-            and float(context.get("openInterest") or 0)*current >= 100000
+            and 100000 <= float(context.get("openInterest") or 0)*current < math.inf
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
             and abs(current - signal["entry"]) <= signal["max_drift"]
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
@@ -904,11 +913,18 @@ async def main() -> None:
     if RUN_ONCE:
         await scan_loop()
         return
+    import ledger
+    async def outcomes():
+        async with aiohttp.ClientSession(trust_env=True) as session:
+            await ledger.worker(STATE_FILE.with_name("prime-history.sqlite3"),lambda body: post(session,body))
+    replay_task=asyncio.create_task(outcomes())
     stream = asyncio.create_task(stream_candles())
     try:
         await scan_loop()
     finally:
+        replay_task.cancel()
         stream.cancel()
+        await asyncio.gather(replay_task,return_exceptions=True)
         with suppress(asyncio.CancelledError):
             await stream
 

@@ -16,8 +16,8 @@ def latest(path):
         scans=[dict(x) for x in db.execute("SELECT * FROM scans ORDER BY at DESC LIMIT 10")] if 'scans' in tables else []
         events=[]
         outcomes = {}
-        if "replay_outcomes" in tables:
-            outcomes = {r["event_key"]: dict(as_of_ms=r["as_of_ms"], outcome=json.loads(r["result"]), basis="provider_acceptance_replay_not_actual_fill") for r in db.execute("SELECT event_key,as_of_ms,result FROM replay_outcomes")}
+        if {"replay_outcomes","accepted"} <= tables:
+            outcomes = {r["event_key"]: dict(as_of_ms=r["as_of_ms"], outcome=json.loads(r["result"]), basis="provider_acceptance_replay_not_actual_fill") for r in db.execute("SELECT event_key,as_of_ms,result FROM replay_outcomes WHERE event_key IN (SELECT event_key FROM accepted ORDER BY accepted_at DESC LIMIT 100)")}
         if 'accepted' in tables:
             for row in db.execute("SELECT * FROM accepted ORDER BY accepted_at DESC LIMIT 100"):
                 signal=json.loads(row["signal"])
@@ -29,15 +29,20 @@ def application(path,token):
         if len(token)<32 or not hmac.compare_digest(request.headers.get("Authorization","").encode(),("Bearer "+token).encode()):
             raise web.HTTPUnauthorized()
         return web.json_response(latest(path),headers={"Cache-Control":"private, no-store"})
-    app=web.Application()
+    app=web.Application(client_max_size=8192)
     app.router.add_get("/api/history",get)
     return app
 
 async def start(path):
     token=os.environ.get("PRIME_HISTORY_TOKEN","").strip()
-    if len(token)<32:
+    origin=os.getenv("PRIME_ORIGIN","")
+    if len(token)<32 and not origin:
         return
-    runner=web.AppRunner(application(path,token),access_log=None)
+    app=application(path,token)
+    if origin:
+        import portal
+        portal.install(app,path,origin)
+    runner=web.AppRunner(app,access_log=None)
     await runner.setup()
     await web.TCPSite(runner,'0.0.0.0',int(os.getenv("PORT","8080"))).start()
     return runner

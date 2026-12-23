@@ -29,7 +29,7 @@ def valid_levels(s):
     except (KeyError,TypeError,ValueError):
         return False
 
-def retest_level(rows, side):
+def retest_level(rows, side, slow=None):
     """Six-bar extreme, closed breakout, separate holding retest, then fresh break."""
     if len(rows)<11 or side not in ("LONG","SHORT"):
         return None
@@ -47,7 +47,11 @@ def retest_level(rows, side):
         # The latest breakout takes precedence. Never reuse a failed older setup.
         if any(val(r,"c")<=barrier for r in rest):
             return None
-        return d*barrier if any(val(r,lo)<=barrier for r in rest) else None
+        for offset,r in enumerate(rest,j+1):
+            if val(r,lo)<=barrier and (slow is None or
+                    val(r,lo)<=d*slow[offset]<val(r,"c")):
+                return d*barrier
+        return None
     return None
 
 def complete_frames(m,h,f,now_ms):
@@ -62,3 +66,11 @@ def complete_frames(m,h,f,now_ms):
             if not (all(isfinite(x) for x in (o,high,low,c,v)) and 0<low<=min(o,c)<=max(o,c)<=high and v>=0):
                 return False
     return True
+
+def clear_path(hours, side, entry, target):
+    """Reject an unbroken 24h extreme between entry and the first objective."""
+    if len(hours)<24:
+        return False
+    if side=="LONG":
+        return not entry < max(float(x['h']) for x in hours[-24:]) < target
+    return side=="SHORT" and not target < min(float(x['l']) for x in hours[-24:]) < entry

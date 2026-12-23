@@ -19,8 +19,8 @@ OneSignalDeferred.push(async function(OneSignal){
     await OneSignal.init({
       appId:"79e44e90-939e-4b66-ab64-4012c91d044a",
       safari_web_id:"web.onesignal.auto.20cc36d3-e742-47b9-8fc8-37c27a32926f",
-      serviceWorkerPath:"/prime-trade-alerts-pro/OneSignalSDKWorker.js",
-      serviceWorkerParam:{scope:"/prime-trade-alerts-pro/"},
+      serviceWorkerPath:new URL("OneSignalSDKWorker.js",document.baseURI).pathname,
+      serviceWorkerParam:{scope:new URL("./",document.baseURI).pathname},
       notifyButton:{enable:false},
       allowLocalhostAsSecureOrigin:true
     });
@@ -1046,7 +1046,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
     
     <div>
       <div class="brand">PRIME <b>TRADE ALERTS PRO</b></div>
-      <div class="tag">V5 · PRO TERMINAL</div>
+      <div class="tag">V6 · RESEARCH</div>
     </div>
   </div>
 
@@ -1064,10 +1064,42 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 </nav>
 <div class="pro-view-hint"><b>PRIME TRADE ALERTS PRO</b> · Hyperliquid market data · Confirmed entries only</div>
 <main>
+<details class="panel" id="lab">
+<summary style="cursor:pointer;color:#a7e6d6;font-weight:700">Research · Position size &amp; replay</summary>
+<style>
+#lab{margin:12px 0;padding:16px}#lab .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:15px 0}
+#lab label{color:#b9cbdc;font-size:13px}#lab input,#lab select{width:100%;min-width:0;font-size:16px;margin-top:5px}
+#lab output{display:block;line-height:1.6;padding:12px 0;color:#abeddb;overflow-wrap:anywhere}
+#lab input[type=checkbox]{width:auto;min-height:0}#lab button{min-height:44px}
+</style>
+<div style="padding:12px 0;border-bottom:1px solid #30445e">
+<strong>System health</strong>
+<output id="labHealth">Checking this device…</output>
+<span class="muted mini"><a href="./account.html" style="color:#67e8c7">Scanner health and private history</a> · Device delivery unverified</span>
+</div>
+<div class="fields">
+<label>Balance · USD<input id="capital" type="number" min="0" inputmode="decimal"></label>
+<label>Risk · %<input id="riskInput" type="number" min="0" inputmode="decimal"></label>
+<label>Entry<input id="entryInput" type="number" inputmode="decimal"></label>
+<label>Stop<input id="stopInput" type="number" inputmode="decimal"></label>
+<label>Round trip · bps<input id="costInput" type="number" value="20" inputmode="decimal"></label>
+<label>Instrument<select id="instrument"><option value="crypto">Crypto</option><option value="stocks">Stocks</option><option value="cme">CME futures</option></select></label>
+<label id="points" hidden>USD per point<input id="pointValue" type="number" inputmode="decimal"></label>
+</div>
+<button type="button" id="sizeBtn">Calculate size</button>
+<output id="sizing"></output>
+<p class="muted mini">Use your round-trip cost estimate including fees, slippage and funding. Targets use price risk before costs. Gaps can exceed estimated loss. Stocks and CME are manual calculations only.</p>
+<button type="button" id="runReplay">Replay loaded 15m bars</button>
+<output id="replayResult"></output>
+<p class="muted mini">Hyperliquid · Next open to TP1, stop or 16 bars. Stop first on ties. Historical liquidity and intrabar fills are unverified.</p>
+<label><input type="checkbox" id="audioCue"> Foreground alert sound</label><br><label><input id="haptic" type="checkbox"> Vibrate on confirmed alerts</label>
+<span id="hapticStatus" class="muted mini"></span>
+</details>
+
 
 <section class="panel hero-panel">
   <div class="eyebrow">Hyperliquid market intelligence</div>
-  <h1>PRO Trading Terminal <span style="font-size:11px;color:#dafa4b;vertical-align:middle;border:1px solid #6d8e40;padding:4px 7px;border-radius:7px">V5</span></h1>
+  <h1>PRO Trading Terminal <span style="font-size:11px;color:#dafa4b;vertical-align:middle;border:1px solid #6d8e40;padding:4px 7px;border-radius:7px">V6</span></h1>
 
   <div class="muted">
     Hyperliquid perpetual signals with professional live charts.
@@ -1138,6 +1170,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
     <p class="muted mini">EMA9/21 BUY/SELL CROSS · recently closed candles · preliminary discovery only, NOT a confirmed trade.</p>
   </div>
 
+  <select id="category" aria-label="Market category"><option value="all">All perpetuals</option><option value="native">Native perpetuals</option><option value="hip">HIP-3</option><option value="commodities">Metals and oil</option><option value="index">Index perpetuals</option><option value="equity">NVDA and TSLA perpetuals</option></select>
   <input
     id="cryptoSearch"
     placeholder="Search Hyperliquid markets..."
@@ -1251,7 +1284,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 <section class="panel" id="liveChart">
   <div class="pro-section-kicker">Chart workspace · Hyperliquid feed</div><h2>Live Price Chart</h2>
 
-  <details class="indicator-settings"><summary>Indicators &amp; Fibonacci settings</summary><div class="indicator-switches"><label><input type="checkbox" data-indicator="ema" checked> EMA9 / EMA21</label><label><input type="checkbox" data-indicator="volume" checked> Volume</label><label><input type="checkbox" data-indicator="volma"> Volume SMA20</label><label><input type="checkbox" data-indicator="sr" checked> Support / Resistance</label><label><input type="checkbox" data-indicator="vwap"> UTC Session VWAP</label><label><input type="checkbox" data-indicator="nylevels"> NY AVWAP + ORH/ORL</label><label><input type="checkbox" data-indicator="structure"> BOS / CHOCH</label><label><input type="checkbox" data-indicator="fib"> Fibonacci (clean 0.382 / 0.5 / 0.618)</label><label><input type="checkbox" data-indicator="rsi"> RSI Panel</label><label><input type="checkbox" data-indicator="macd"> MACD Panel</label><label><input type="checkbox" data-indicator="bb"> Bollinger Bands</label></div><label class="mini" for="chartEmaPreset">Chart EMA preset (display only)</label><select id="chartEmaPreset"><option value="9,21" selected>EMA 9 / 21</option><option value="21,89">EMA 21 / 89</option><option value="13,89">EMA 13 / 89</option><option value="20,89">EMA 20 / 89</option><option value="21">EMA 21 only</option><option value="none">Hide EMA</option></select><label class="mini" for="customEmaPeriods">Custom EMA numbers (e.g. 9, 21, 50, 200)</label><input id="customEmaPeriods" type="text" inputmode="numeric" placeholder="9, 21, 50, 200" maxlength="50" aria-label="Custom EMA periods"><button type="button" id="applyCustomEma">Apply EMA</button><button type="button" id="resetCustomEma">Reset EMA</button><p id="emaInputStatus" class="muted mini" aria-live="polite">Enter 1–6 EMA periods between 2 and 500. Display only.</p><p class="muted mini">Display settings only · Confirmed entry still uses EMA9/21 and 15m + 1H.</p></details>
+  <details class="indicator-settings"><summary>Indicators &amp; Fibonacci settings</summary><div class="indicator-switches"><label><input type="checkbox" data-indicator="ema" checked> EMA9 / EMA21</label><label><input type="checkbox" data-indicator="volume" checked> Volume</label><label><input type="checkbox" data-indicator="volma"> Volume SMA20</label><label><input type="checkbox" data-indicator="sr" checked> Support / Resistance</label><label><input type="checkbox" data-indicator="vwap"> UTC Session VWAP</label><label><input type="checkbox" data-indicator="nylevels"> NY AVWAP + ORH/ORL</label><label><input type="checkbox" data-indicator="structure"> BOS / CHOCH</label><label><input type="checkbox" data-indicator="fib"> Fibonacci (clean 0.382 / 0.5 / 0.618)</label><label><input type="checkbox" data-indicator="rsi"> RSI Panel</label><label><input type="checkbox" data-indicator="macd"> MACD Panel</label><label><input type="checkbox" data-indicator="bb"> Bollinger Bands</label></div><label class="mini" for="chartEmaPreset">Chart EMA preset (display only)</label><select id="chartEmaPreset"><option value="9,21" selected>EMA 9 / 21</option><option value="21,89">EMA 21 / 89</option><option value="13,89">EMA 13 / 89</option><option value="20,89">EMA 20 / 89</option><option value="21">EMA 21 only</option><option value="none">Hide EMA</option></select><label class="mini" for="customEmaPeriods">Custom EMA numbers (e.g. 9, 21, 50, 200)</label><input id="customEmaPeriods" type="text" inputmode="numeric" placeholder="9, 21, 50, 200" maxlength="50" aria-label="Custom EMA periods"><button type="button" id="applyCustomEma">Apply EMA</button><button type="button" id="resetCustomEma">Reset EMA</button><p id="emaInputStatus" class="muted mini" aria-live="polite">Enter 1–6 EMA periods between 2 and 500. Display only.</p><p class="muted mini">Display settings only · Confirmation requires EMA9/21 and 15m + 1H + 4H.</p></details>
   <div class="chart-quickbar"><button type="button" id="chartToolsButton">⚙ Tools</button><button type="button" id="chartCleanButton">◉ Clean</button><button type="button" id="chartProButton" aria-pressed="false">◈ Pro</button><button type="button" id="chartExpandButton">⛶ Expand</button></div>
   <div class="chart-status-strip" aria-live="polite">
     <span id="chartSignalStatus" class="chart-state">WAIT · NO ENTRY</span>
@@ -1281,6 +1314,8 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
     <button type="button" id="openChartHyperliquid">Open Hyperliquid</button>
     <a id="openChartPhantom" href="https://phantom.com/" target="_blank" rel="noopener noreferrer" aria-label="Open Phantom wallet official website">Open Phantom</a>
   </div>
+  <section style="margin:12px 0;padding:12px;border:1px solid #36c9a0;border-radius:12px"><label for="primeAiLanguage">AI analysis language</label><select id="primeAiLanguage" style="width:100%;margin:8px 0"><option value="am">አማርኛ</option><option value="en">English</option><option value="ti">ትግርኛ</option></select><button type="button" id="primeAskChatGPT" style="width:100%;padding:12px;color:#42dfb3;background:#12332e;border:1px solid #36c9a0;border-radius:10px">Ask ChatGPT – AI Analysis</button><p id="primeAiStatus" role="status" aria-live="polite"></p></section>
+  <p id="localNote" aria-live="polite"></p>
   <p id="chartShareStatus" class="muted mini" role="status" aria-live="polite"></p>
   <div class="chart-oscillators"><details class="osc-panel" id="rsiPanel"><summary class="osc-label"><span>RSI 14</span><span><b id="rsiValue">—</b> <span class="osc-chevron">⌄</span></span></summary><canvas id="rsiPlot"></canvas></details><details class="osc-panel" id="macdPanel"><summary class="osc-label"><span>MACD 12 / 26 / 9</span><span><b id="macdValue">—</b> <span class="osc-chevron">⌄</span></span></summary><canvas id="macdPlot"></canvas></details></div>
   <p id="chartcaption" class="muted mini">
@@ -1337,7 +1372,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
   </div>
 
   <p class="muted mini">
-    Confirmed signals are saved separately on this device.
+    <a style="color:#67e8c7" href="./account.html">Open private signal ledger and performance →</a><br>Clearing device history does not erase server records.
   </p>
 
   <div id="signalHistory" class="history-list"></div>
@@ -1413,8 +1448,9 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 </footer>
 
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<script src="research.js"></script>
 <script src="ema-cross.js"></script>
-<script src="chart-extras.js?v=confirmed-pivots"></script>
+<script src="chart-extras.js?v=v6"></script>
 <script src="share-card.js?v=209a225"></script>
 <script>
 'use strict';
@@ -1437,8 +1473,8 @@ const tfMs={
   '1M':30*DAY
 };
 
-const WATCHLIST_KEY='yoyo-v41-watchlist';
-const HISTORY_KEY='yoyo-v41-confirmed-history';
+const WATCHLIST_KEY='prime-v6-watchlist';
+const HISTORY_KEY='prime-v6-confirmed-history';
 const MIN_24H_NOTIONAL=1_000_000;
 
 let marketInfo=new Map([
@@ -1452,6 +1488,12 @@ let marketInfo=new Map([
 
 let markets=['SOL'];
 let marketRows=[];
+let cue;
+$('audioCue').disabled=!window.AudioContext;
+$('audioCue').onchange=async function(){
+ if(!this.checked)return;
+ try{cue??=new AudioContext();await cue.resume();}catch{this.checked=false;}
+};
 let marketFilter='all';
 let moverFilter='all';
 let crossTimeframe='15m';
@@ -1470,6 +1512,20 @@ let alertTimer=null;
 let alertBusy=false;
 let autoAnalyzeTimer=null;
 let lastSnapshot=null;
+function expireEntry(){
+  const snap=lastSnapshot;
+  if(!snap?.confirmed?.confirmed)return;
+  const age=Date.now()-snap.confirmed.time;
+  if(age>=0&&age<=60000)return;
+  snap.confirmed={confirmed:false,reason:'Entry window closed. See History.',checks:{fresh:false}};
+  renderConfirmed(snap.confirmed,snap.id);
+  renderSignalQuality(snap.confirmed,marketInfo.get(snap.id),false);
+  $('localNote').textContent=PrimeLab.note($('primeAiLanguage').value,snap);
+  $('alertsStatus').textContent='Entry window closed.';
+  drawChart(snap.candles,snap.analysis,snap.id,snap.timeframe,snap.confirmed);
+}
+setInterval(expireEntry,1000);
+document.addEventListener('visibilitychange',expireEntry);
 let toastTimer=null;
 
 function storedList(key){
@@ -1484,10 +1540,10 @@ function storedList(key){
 const crossFavorites=['xyz:SP500','xyz:EUR','xyz:GBP','xyz:JPY','BTC','xyz:XYZ100','xyz:GOLD','xyz:SILVER','ETH'];
 let watchlist=new Set(storedList(WATCHLIST_KEY));
 try{
-  if(!localStorage.getItem('yoyo-cross-favorites-v1')){
+  if(!localStorage.getItem('prime-v6-favorites')){
     for(const id of crossFavorites)watchlist.add(id);
     localStorage.setItem(WATCHLIST_KEY,JSON.stringify([...watchlist]));
-    localStorage.setItem('yoyo-cross-favorites-v1','1');
+    localStorage.setItem('prime-v6-favorites','1');
   }
 }catch{
   for(const id of crossFavorites)watchlist.add(id);
@@ -1612,6 +1668,7 @@ async function loadMarkets(){
             :asset.name;
         const context=contexts[index]||{};
         const price=Number(context.midPx||context.markPx);
+        if(!Number.isFinite(price)||price<=0)continue;
         const previous=Number(context.prevDayPx);
 
         const change=
@@ -1644,14 +1701,7 @@ async function loadMarkets(){
     }
   }
 
-  // Keep the real BTC perp available for chart research even when live
-  // metadata is missing. Candles must still be fetched from Hyperliquid;
-  // no prices, confirmations or signals are synthesized here.
-  if(!found.has('BTC')){
-    add('BTC',{kind:'perp',coin:'BTC',asset:'BTC',
-      label:'BTC · PERP',dex:'',
-      price:NaN,change:null,notional:null,openInterest:null,funding:null});
-  }
+  if(!found.size)throw Error('No active markets verified');
   marketInfo=found;
   markets=[...found.keys()].sort((a,b)=>a==='BTC'?-1:b==='BTC'?1:a.localeCompare(b));
 
@@ -1705,7 +1755,7 @@ function updateMarkets(){
 /* Cross discovery is separate from all confirmed-entry and notification logic. */
 function renderCrossList(query=''){
   const early=moverFilter==='early';
-  const rows=crossResults
+  const rows=crossResults.filter(inCategory)
     .filter(item=>!early || (Date.now()-item.time<=30*MIN && item.volumeRatio>=1.5))
     .filter(item=>(item.id+' '+item.asset).toUpperCase().includes(query))
     .sort((a,b)=>b.time-a.time || (b.notional||0)-(a.notional||0));
@@ -1806,6 +1856,15 @@ function setCrossTimeframe(tf){
   scanCrosses();
 }
 
+function inCategory({id}){
+ const k=$('category').value;
+ const asset=id.split(':').at(-1);
+ if(k==='all')return true;
+ if(k==='native')return !id.includes(':');
+ if(k==='hip')return id.includes(':');
+ return ({commodities:['GOLD','SILVER','CL'],index:['SP500','XYZ100'],equity:['TSLA','NVDA']})[k].includes(asset);
+}
+$('category').onchange=()=>renderCryptoMarket();
 function renderCryptoMarket(){
   const query=$('cryptoSearch').value.toUpperCase().trim();
   $('crossControls').classList.toggle('hidden',moverFilter!=='cross');
@@ -1825,7 +1884,7 @@ function renderCryptoMarket(){
 
   if(['early','cross'].includes(moverFilter)){renderCrossList(query);return;}
 
-  let rows=marketRows.filter(item=>
+  let rows=marketRows.filter(inCategory).filter(item=>
     (item.id+' '+item.asset).toUpperCase().includes(query)
   );
 
@@ -2896,27 +2955,39 @@ function openingRangeAndVwap(candles15){
     vwap:session.reduce((a,c)=>a+((c.h+c.l+c.c)/3)*c.v,0)/volume};
 }
 
-function confirmEntry(candles15,analysis,candles1h,candles4h){
+function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now()){
   if(candles15?.length<110||!candles1h||candles1h.length<95||!candles4h||candles4h.length<95)
     return {confirmed:false,reason:'Insufficient completed 15m/1H/4H candles',checks:{}};
+  const end=candles15.at(-1).t+900000;
+  for(const [bars,step] of [[candles15,900000],[candles1h,3600000],[candles4h,14400000]]){
+    if(bars.at(-1).t!==Math.floor(end/step)*step-step||bars.some((b,i)=>![b.t,b.o,b.h,b.l,b.c,b.v].every(Number.isFinite)||b.l<=0||b.v<0||b.l>Math.min(b.o,b.c)||b.h<Math.max(b.o,b.c)||i&&b.t-bars[i-1].t!==step))
+      return {confirmed:false,reason:'Incomplete or stale history',checks:{}};
+  }
   const last=candles15.at(-1), close=candles15.map(c=>c.c),fast=ema(close,9),slow=ema(close,21);
   const higher=rows=>{const v=rows.map(c=>c.c),f=ema(v,9).at(-1),s=ema(v,21).at(-1),p=v.at(-1);return p>f&&f>s?'LONG':p<f&&f<s?'SHORT':'MIXED';};
   const side=fast.at(-1)>slow.at(-1)?'LONG':fast.at(-1)<slow.at(-1)?'SHORT':'MIXED';
   const isLong=side==='LONG', directional=side!=='MIXED',a=atr(candles15),vr=volumeRatio(candles15),entry=last.c;
-  const structure=isLong?Math.min(...candles15.slice(-6).map(c=>c.l)):Math.max(...candles15.slice(-6).map(c=>c.h));
-  const stop=isLong?Math.min(structure-a*.15,entry-a*1.35):Math.max(structure+a*.15,entry+a*1.35);
-  const risk=Math.abs(entry-stop),riskPct=risk/entry,age=Date.now()-(last.t+900000),opening=openingRangeAndVwap(candles15);
-  const previous=candles15.slice(-6,-1);
+  const h=candles1h.slice(-6),ha=atr(candles1h);
+  const range=rows=>[Math.max(...rows.map(r=>r.h)),Math.min(...rows.map(r=>r.l))];
+  const before=range(h.slice(0,3)),after=range(h.slice(3));
+  const trendStructure=after.every((p,i)=>isLong?p>before[i]:p<before[i]);
+  const stop=isLong?Math.min(range(h)[1]-.1*ha,entry-1.5*ha,entry*.985):Math.max(range(h)[0]+.1*ha,entry+1.5*ha,entry*1.015);
+  const risk=Math.abs(entry-stop),riskPct=risk/entry,age=clock-(last.t+900000),opening=openingRangeAndVwap(candles15);
+  const previous=candles15.slice(-7,-1);
+  const edge=isLong?Math.max(...candles1h.slice(-24).map(x=>x.h)):Math.min(...candles1h.slice(-24).map(x=>x.l));
+  const space=(isLong?1:-1)*(edge-entry);
   const checks={
-    trend:directional&&higher(candles1h)===side&&higher(candles4h)===side,
+    trend:directional&&ha>0&&trendStructure&&higher(candles1h)===side&&higher(candles4h)===side,
     volume:Number.isFinite(vr)&&vr>=1.5,
     cross:directional&&Array.from({length:8},(_,i)=>close.length-1-i).some(i=>isLong?fast[i-1]<=slow[i-1]&&fast[i]>slow[i]:fast[i-1]>=slow[i-1]&&fast[i]<slow[i]),
     vwap:opening&&directional?(isLong?entry>opening.vwap:entry<opening.vwap):null,
     opening:opening&&directional?(isLong?entry>opening.orh:entry<opening.orl):null,
+    retest:directional&&PrimeLab.held(candles15,slow,isLong),
+    clearance:directional&&!(space>0&&space<2*risk),
     breakout:directional&&(isLong?entry>Math.max(...previous.map(c=>c.h)):entry<Math.min(...previous.map(c=>c.l))),
     candle:directional&&Number.isFinite(a)&&a>0&&(isLong?entry>last.o&&entry>fast.at(-1)&&entry-last.o>=a*.20:entry<last.o&&entry<fast.at(-1)&&last.o-entry>=a*.20),
-    risk:directional&&Number.isFinite(riskPct)&&riskPct>=.015&&riskPct<=.03,
-    fresh:age>=0&&age<=1800000
+    risk:directional&&Number.isFinite(riskPct)&&riskPct>=.015-1e-10&&riskPct<=.03+1e-10,
+    fresh:age>=0&&age<=60000
   };
   const failed=Object.entries(checks).filter(([,v])=>v!==true).map(([k])=>k);
   if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.join(', '),checks};
@@ -2930,17 +3001,19 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
     ['15m + 1H + 4H trend',checks.trend],
     ['Volume ≥ 1.5×',checks.volume],
     ['EMA9/21 cross',checks.cross],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
-    ['Structure break',checks.breakout],
+    ['Structure break',checks.breakout],['EMA21 retest',checks.retest],['24h range clearance',checks.clearance],
     ['Strong candle close',checks.candle],
     ['Risk 1.5%–3%',checks.risk],
     ['Fresh 15m candle',checks.fresh],
     ['24h volume ≥ $1M',info?Number(info.notional)>=MIN_24H_NOTIONAL:null],
+    ['Open interest ≥ $100K',info?Number(info.openInterest)>=100000:null],
     ['Live price verified',liveValid]
   ];
 
   const passed=rows.filter(([,v])=>v===true).length;
-  const score=(passed/rows.length*10).toFixed(1);
-  $('signalQuality').innerHTML='<div class="quality-item"><span>Quality score · '+passed+'/11 checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
+  const score=passed===rows.length&&signal.confirmed?
+    8+Number(signal.vr>=2)+Number(Math.abs(signal.last.c-signal.last.o)>=signal.a):'—';
+  $('signalQuality').innerHTML='<div class="quality-item"><span>Quality score · '+passed+'/'+rows.length+' checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
     const state=value===true?'pass':value===false?'fail':'';
     const text=value===true?'PASS':value===false?'WAIT':'PENDING';
     return `<div class="quality-item ${state}"><span>${esc(label)}</span><b>${text}</b></div>`;
@@ -3102,12 +3175,12 @@ function renderConfirmed(
   if(!signal.confirmed){
 
     const checkLabels = {
-      trend:'15m / 1H trend alignment',
+      trend:'15m / 1H / 4H trend alignment',
       risk:'Stop-loss risk',
       volume:'Volume ≥ 1.5×',
       fresh:'Fresh completed 15m candle',
       pullback:'EMA9/21 cross + VWAP + OR',
-      breakout:'5-bar structure break',
+      breakout:'6-bar structure break',retest:'Held retest and EMA21 touch',clearance:'24h high or low before TP1',
       candle:'Strong candle close'
     };
     const missing = Object.entries(checkLabels)
@@ -3167,7 +3240,7 @@ function renderConfirmed(
     </div>
 
     <p class="green">
-      <b>CONFIRMED · 15m + 1H</b>
+      <b>CONFIRMED · 15m + 1H + 4H</b>
     </p>
 
     <p class="muted">
@@ -3187,7 +3260,7 @@ function renderConfirmed(
 }async function validatePrice(info, signal, candles15){
   if(info.kind !== 'perp' || !['LONG','SHORT'].includes(signal.side)) return false;
   const start=Number(signal.candle)+900000, now=Date.now();
-  if(!Number.isFinite(start)||now<start||now-start>1800000||
+  if(!Number.isFinite(start)||now<start||now-start>60000||
      ![signal.entry,signal.stop,signal.tp1].every(Number.isFinite)) return false;
   // Match the scanner's fail-closed history gate, including the current minute.
   const raw=await api({type:'candleSnapshot',req:{coin:info.coin,interval:'1m',startTime:start,endTime:now}});
@@ -3214,7 +3287,7 @@ function renderConfirmed(
   // If a minute rolled over while fetching the live quote, coverage is no longer complete.
   if(Math.floor(Date.now()/60000)!==Math.floor(now/60000)) return false;
   if(!Number.isFinite(current)||current<=0||!Number.isFinite(notional)||notional<MIN_24H_NOTIONAL||
-     !Number.isFinite(averageRange)||averageRange<=0||age<0||age>1800000) return false;
+     !Number.isFinite(Number(context.openInterest)*current)||!(Number(context.openInterest)*current>=100000)||!Number.isFinite(averageRange)||averageRange<=0||age<0||age>60000) return false;
   const drift=Math.min(signal.entry*.005,averageRange*.35);
   return Math.abs(current-signal.entry)<=drift&&
     (signal.side==='LONG'?signal.stop<current&&current<signal.tp1:signal.tp1<current&&current<signal.stop);
@@ -3535,7 +3608,7 @@ function drawCanvasChart(
   if(shown('sr')&&window.PrimeChartExtras){
     const levels=window.PrimeChartExtras.supportResistance(candleData);
     for(const [label,price,color] of [
-      ['S',levels.support,'#27bda1'],[levels.potentialHigh?'R?':'R',levels.resistance??levels.potentialHigh,'#ef8e87']
+      ['S',levels.support,'#27bda1'],[levels.resistancePotential?'R?':'R',levels.resistance,'#ef8e87']
     ]){
       if(!Number.isFinite(price)||price<low||price>high)continue;
       context.strokeStyle=color;context.lineWidth=1;
@@ -3708,7 +3781,7 @@ function renderSRInfo(candles){
   const sr=window.PrimeChartExtras.supportResistance(candles);
   const format=value=>Number.isFinite(value)?fmt(value):'—';
   el.innerHTML='<span class="s">SUPPORT '+format(sr.support)+'</span>'+
-    ' · <span class="r">'+(sr.potentialHigh?'POTENTIAL RESISTANCE '+format(sr.potentialHigh):'RESISTANCE '+format(sr.resistance))+'</span>';
+    ' · <span class="r">'+'RESISTANCE '+format(sr.resistance)+'</span>';
 }
 function updateChartStatus(analysis,confirmed,timeframe){
   if(!window.PrimeChartExtras)return;
@@ -3988,7 +4061,7 @@ function drawChart(
     const levels=window.PrimeChartExtras.supportResistance(candleData);
     for(const [name,price,color,kind] of [
       ['S',levels.support,'#27bda1','s'],
-      [levels.potentialHigh?'R?':'R',levels.resistance??levels.potentialHigh,'#ef8e87','r']
+      [levels.resistancePotential?'R?':'R',levels.resistance,'#ef8e87','r']
     ]){
       if(Number.isFinite(price)){
         candleSeries.createPriceLine({
@@ -4229,7 +4302,7 @@ function updateV5Sentiment(analysis,data){
   const structure=primeSwingStructure(bars),event=structure.events.at(-1);
   put('primeStructure',event?event.kind+' '+event.side+' · '+fmt(event.price)+' · '+new Date(event.t+900000).toISOString().slice(11,16)+' UTC close':bars.length>=5?'NO CONFIRMED SWING BREAK':'UNAVAILABLE');
   agreement.textContent=Number.isFinite(analysis.agreement)?analysis.agreement+'% (15m/1H)':'—';
-  note.textContent=four==='—'?'4H research unavailable. 15m/1H entry logic is unchanged.':'Trend agreement is not win probability. Entry requires separate confirmation and live-price verification.';
+  note.textContent=four==='—'?'4H unavailable. Entry blocked.':'Trend agreement is not win probability. Entry requires separate confirmation and live-price verification.';
 }
 
 async function analyze(){
@@ -4358,12 +4431,12 @@ async function analyze(){
 
     if(
       confirmed.confirmed &&
-      !(Number(info.notional) >= MIN_24H_NOTIONAL)
+      !(Number(info.notional) >= MIN_24H_NOTIONAL && info.openInterest>=100000)
     ){
       confirmed = {
         ...confirmed,
         confirmed:false,
-        reason:'24h market volume is below $1M; no entry alert'
+        reason:'Volume or open interest below threshold'
       };
     }
 
@@ -4475,6 +4548,7 @@ async function analyze(){
       `chart ${display}`;
 
     lastSnapshot = {
+      frames:[candles15,candles1h,data.get("4h")],
       candles:
         data.get(display),
       analysis,
@@ -4482,6 +4556,7 @@ async function analyze(){
       timeframe:display,
       confirmed
     };
+    document.getElementById('localNote').textContent=PrimeLab.note(document.getElementById('primeAiLanguage').value,lastSnapshot);
 
   }catch(error){
 
@@ -4587,7 +4662,7 @@ async function checkAlert(){
         candles4h
       );
 
-    if(!signal.confirmed||!(Number(info.notional)>=MIN_24H_NOTIONAL)){
+    if(!signal.confirmed||!(Number(info.notional)>=MIN_24H_NOTIONAL && info.openInterest>=100000)){
       return;
     }
 
@@ -4639,20 +4714,14 @@ async function checkAlert(){
       signal.side
     );
 
-    if(
-      'Notification' in window &&
-      Notification.permission === 'granted'
-    ){
-
-      new Notification(
-        'PRIME TRADE ALERTS PRO · CONFIRMED ENTRY',
-        {
-          body,
-          tag:key
-        }
-      );
-
+    if($('audioCue').checked&&cue?.state==='running'){
+      const o=cue.createOscillator(),g=cue.createGain();
+      o.frequency.value=signal.side==='LONG'?740:370;
+      g.gain.value=.08;g.gain.exponentialRampToValueAtTime(.001,cue.currentTime+.4);
+      o.connect(g).connect(cue.destination);o.start();o.stop(cue.currentTime+.41);
     }
+    if(document.getElementById('haptic').checked && navigator.vibrate)
+      navigator.vibrate(signal.side==='LONG'?[120,60,120]:[300]);
 
   }catch(error){
 
@@ -5330,6 +5399,53 @@ setInterval(()=>{
     window.open('https://app.hyperliquid.xyz/trade/'+encodeURIComponent(id),'_blank','noopener,noreferrer');
   });
 
+  const aiLang=document.getElementById('primeAiLanguage');
+  try{const saved=localStorage.getItem('primeAiLanguage');if(['am','en','ti'].includes(saved))aiLang.value=saved;}catch(e){}
+  const element=id=>document.getElementById(id),numInput=id=>element(id).valueAsNumber;
+  function refreshHealth(){
+    const bars=lastSnapshot?.frames?.[0],end=bars?.at(-1)?.t+900000;
+    const fresh=Number.isFinite(end)&&end===Math.floor(Date.now()/900000)*900000;
+    const sub=window.YOYOOneSignal?.User?.PushSubscription;
+    const push=sub?.optedIn&&sub?.id&&sub?.token?'Registered':'Unverified';
+    element('labHealth').textContent=[navigator.onLine?'Network online':'Network offline',
+      bars?(fresh?'15m data current':'15m data stale'):'15m data unavailable',
+      'Push · '+push,'CME and stock feeds disconnected'].join(' · ');
+  }
+  refreshHealth();
+  setInterval(refreshHealth,15000);
+  element('lab').addEventListener('toggle',refreshHealth);
+  const venue=element('instrument'),buzz=element('haptic');
+  venue.onchange=()=>{element('points').hidden=venue.value!=='cme';};
+  element('lab').oninput=()=>{element('sizing').textContent='';element('replayResult').textContent='';};
+  element('sizeBtn').onclick=()=>{
+    try{
+      const r=PrimeLab.risk(numInput('capital'),numInput('riskInput'),numInput('entryInput'),numInput('stopInput'),numInput('costInput'),venue.value==='cme'?numInput('pointValue'):1,venue.value!=='crypto');
+      element('sizing').textContent=r.side+' · '+r.units+' units · estimated loss $'+r.loss.toFixed(2)+' · '+r.targets.map((v,i)=>'TP'+(i+1)+' '+Number(v.toPrecision(9))).join(' · ');
+    }catch(e){element('sizing').textContent=e.message;}
+  };
+  element('runReplay').onclick=()=>{
+    const out=element('replayResult');
+    try{
+      if(!lastSnapshot?.frames)throw Error('Load a Hyperliquid chart first.');
+      const r=PrimeLab.replay(...lastSnapshot.frames,confirmEntry,numInput('costInput'));
+      out.textContent=r.tested&&!r.trades?lastSnapshot.id+' · '+r.tested+' evaluations · No closed trades. Performance unavailable.':r.tested?lastSnapshot.id+' · '+r.tested+' evaluations · '+r.trades+' closed · '+r.wins+' wins · '+r.losses+' losses · '+r.net.toFixed(2)+' R net · '+r.fees.toFixed(2)+' R costs · '+r.drawdown.toFixed(2)+' R max drawdown':'Insufficient aligned history.';
+    }catch(e){out.textContent=e.message;}
+  };
+  buzz.disabled=typeof navigator.vibrate!=='function';
+  if(buzz.disabled)element('hapticStatus').textContent='Unavailable on this browser';
+  try{buzz.checked=!buzz.disabled&&localStorage.getItem('prime-v6-haptic')==='1';}catch{}
+  buzz.onchange=()=>localStorage.setItem('prime-v6-haptic',buzz.checked?'1':'0');
+  aiLang.addEventListener('change',()=>{if(lastSnapshot)element('localNote').textContent=PrimeLab.note(aiLang.value,lastSnapshot);});
+  aiLang.addEventListener('change',()=>{try{localStorage.setItem('primeAiLanguage',aiLang.value);}catch(e){}});
+  document.getElementById('primeAskChatGPT').addEventListener('click',()=>{
+    const status=document.getElementById('primeAiStatus');
+    if(!lastSnapshot||!Array.isArray(lastSnapshot.candles)||!lastSnapshot.candles.length){status.textContent='Load a chart first.';return;}
+    const lang={am:'Amharic',en:'English',ti:'Tigrinya'}[aiLang.value];
+    const snap=lastSnapshot;
+    const prompt='Respond in '+lang+'. Analyze this Hyperliquid chart snapshot as research only. Check freshness, trend, support/resistance, EMA9/21, volume, structure and conditional LONG/SHORT/WAIT. Do not invent missing timeframes or entry levels. Market: '+snap.id+'; timeframe: '+snap.timeframe+'; snapshot: '+JSON.stringify({candles:snap.candles.slice(-60),analysis:snap.analysis,confirmed:snap.confirmed});
+    try{navigator.clipboard?.writeText(prompt).then(()=>{status.textContent='Chart prompt copied. Paste into ChatGPT if needed.';}).catch(()=>{status.textContent='Clipboard unavailable.';});}catch(e){}
+    window.open('https://chatgpt.com/?q='+encodeURIComponent(prompt),'_blank','noopener,noreferrer');
+  });
   // Timer is based on time boundaries, not synthetic market prices.
   setInterval(()=>{
     if(document.hidden||!lastSnapshot)return;
