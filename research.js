@@ -53,6 +53,7 @@ const PrimeLab=(()=>{
     }
     return {tested,trades,wins,net,losses,fees,drawdown};
   }
-  return {risk,note,replay,held};
+  const contracts=Object.freeze({ES:50,MES:5,NQ:20,MNQ:2,GC:100,MGC:10,CL:1000,MCL:100,YM:5,MYM:.5,RTY:50,M2K:5});
+  return {risk,note,replay,held,contracts};
 })();
 if(typeof module!=='undefined')module.exports=PrimeLab;

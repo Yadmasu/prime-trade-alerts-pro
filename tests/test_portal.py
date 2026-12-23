@@ -39,6 +39,13 @@ def test_worker_access_and_reset(tmp_path):
             stats=data['performance']
             assert stats['losses']==stats['wins']==1 and stats['max_drawdown_r']==1.1
             assert abs(stats['net_r']-2.8)<1e-8 and stats['cost_r']==.2
+            h=dict(headers,Origin=origin)
+            assert (await c.post('/api/password',headers=h,json=dict(password='wrong',new='new password 445'))).status==401
+            assert (await c.post('/api/password',headers=h,json=dict(password=user['password'],new='new password 445'))).status==200
+            assert (await c.get('/api/dashboard',headers=headers)).status==401
+            r=await c.post('/api/login',headers={'Origin':origin},json=dict(name=user['name'],password='new password 445'))
+            assert r.status==200
+            headers={'Cookie':'__Host-prime='+r.cookies['__Host-prime'].value}
             portal.provision(path,user['name'],'another password 443')
             assert (await c.get('/api/dashboard',headers=headers)).status==401
             assert (await c.post('/api/login',json=user,headers={'Origin':origin})).status==401
@@ -46,3 +53,36 @@ def test_worker_access_and_reset(tmp_path):
 
 def test_empty():
     assert ledger.stats([])['net_r'] is None
+
+def test_cold_recovery_deadline_does_not_cancel_delivery(tmp_path,monkeypatch):
+    import scanner as s
+    async def discover(session):
+        return [s.Market(x,2e6,100) for x in ('ready','delayed')]
+    async def scan(session,semaphore,market,diagnostics):
+        if market.coin=='delayed':await asyncio.sleep(3)
+        return market,{'side':'LONG','candle':0}
+    delivered=[]
+    async def deliver(session,market,signal):
+        await asyncio.sleep(.2)
+        delivered.append(market.coin)
+        return True
+    for k,v in dict(STATE_FILE=tmp_path/'state.json',SCAN_BUDGET=.12,DRY_RUN=True,discover_markets=discover,
+                    scan_market=scan,send_push=deliver,_dry_seen={},_history_cache={},_scan_offset=0).items():
+        monkeypatch.setattr(s,k,v)
+    asyncio.run(s.run_cycle())
+    assert delivered==['ready']
+    row=history.latest(tmp_path/'prime-history.sqlite3')['scans'][0]
+    assert row['deferred']==1 and row['markets']==2 and row['dry']==1
+
+def test_preview_access(tmp_path):
+    import time
+    path=tmp_path/'history.sqlite3'
+    portal.provision(path,'preview','password fixture abc')
+    now=int(time.time())
+    assert portal.entitlement(path,'preview','grant_001',1,'grant',now+300)
+    assert not portal.entitlement(path,'preview','grant_001',1,'grant',now+300)
+    assert portal.entitlement(path,'preview','suspend_003',3,'suspend')
+    assert not portal.entitlement(path,'preview','grant_002',2,'grant',now+300)
+    with sqlite3.connect(path.with_suffix('.members.sqlite3')) as db:
+        assert db.execute('SELECT plan FROM members').fetchone()[0]=='suspended'
+        assert db.execute('SELECT count(*) FROM access_events').fetchone()[0]==2

@@ -8,6 +8,8 @@ def connect(path):
     db=sqlite3.connect(path,isolation_level=None)
     db.executescript("""
     CREATE TABLE IF NOT EXISTS members(name TEXT PRIMARY KEY,salt BLOB,hash BLOB,plan TEXT DEFAULT 'preview' CHECK(plan IN ('preview','suspended')));
+    CREATE TABLE IF NOT EXISTS access_events(event_id TEXT PRIMARY KEY,name TEXT NOT NULL,revision INTEGER NOT NULL,expires INTEGER,action TEXT NOT NULL,UNIQUE(name,revision));
+    CREATE INDEX IF NOT EXISTS access_revision ON access_events(name,revision DESC);
     CREATE TABLE IF NOT EXISTS sessions(id BLOB PRIMARY KEY,name TEXT,expires INTEGER);
     """)
     return db
@@ -25,6 +27,25 @@ def provision(path,name,password):
         db.execute('INSERT INTO members(name,salt,hash) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET salt=excluded.salt,hash=excluded.hash',(name,salt,digest))
         db.execute('DELETE FROM sessions WHERE name=?',(name,))
         db.commit()
+
+def entitlement(path,name,event_id,revision,action,expires=None):
+    """Local preview management only. No payment provider or network endpoint."""
+    if not re.fullmatch('[a-zA-Z0-9_-]{8,96}',event_id) or type(revision)!=int or revision<1:
+        raise ValueError('invalid event')
+    if action not in ('grant','suspend') or (action=='grant' and (type(expires)!=int or expires<=time.time())):
+        raise ValueError('invalid preview access')
+    with closing(connect(Path(path).with_suffix(".members.sqlite3"))) as db:
+        db.execute('BEGIN IMMEDIATE')
+        if not db.execute('SELECT 1 FROM members WHERE name=?',(name,)).fetchone():
+            raise KeyError('member')
+        if db.execute('SELECT 1 FROM access_events WHERE event_id=? OR (name=? AND revision>=?)',(event_id,name,revision)).fetchone():
+            db.rollback()
+            return False
+        db.execute('INSERT INTO access_events VALUES (?,?,?,?,?)',(event_id,name,revision,expires,action))
+        db.execute('UPDATE members SET plan=? WHERE name=?',('preview' if action=='grant' else 'suspended',name))
+        db.execute('DELETE FROM sessions WHERE name=?',(name,))
+        db.commit()
+        return True
 
 def install(app,path,origin):
     import history,ledger
@@ -44,20 +65,44 @@ def install(app,path,origin):
         now=int(time.time())
         sid=digest(req.cookies.get(cookie,''))
         with closing(sqlite3.connect(accounts,isolation_level=None)) as db:
-            db.execute('DELETE FROM sessions WHERE expires<=?',(now,))
-            if req.path=='/api/login':
+            db.execute("""UPDATE members SET plan='suspended' WHERE plan='preview' AND
+                (SELECT expires FROM access_events e WHERE e.name=members.name ORDER BY revision DESC LIMIT 1)<=?""",(now,))
+            db.execute("DELETE FROM sessions WHERE expires<=? OR name IN (SELECT name FROM members WHERE plan='suspended')",(now,))
+            if req.path in ('/api/login','/api/password'):
                 attempts[:]=[t for t in attempts if t>now-60]
                 if len(attempts)>=12: raise web.HTTPTooManyRequests()
                 attempts.append(now)
                 try:
                     data=await req.json()
-                    name,pw=data['name'],data['password']
+                    pw=data['password']
+                    if req.path=='/api/password':
+                        owner=db.execute("SELECT name FROM sessions WHERE id=?",(sid,)).fetchone()
+                        if not owner: raise web.HTTPUnauthorized()
+                        name=owner[0]
+                        new=data['new']
+                        if not isinstance(new,str) or not 14<=len(new)<=128 or new==pw: raise ValueError()
+                    else:
+                        name=data['name']
                     if not all(isinstance(v,str) and len(v)<=128 for v in (name,pw)): raise ValueError()
                 except (TypeError,KeyError,ValueError): raise web.HTTPBadRequest()
                 row=db.execute("SELECT salt,hash FROM members WHERE name=? AND plan='preview'",(name,)).fetchone()
                 async with lock:
                     candidate=await asyncio.to_thread(derive,pw,row[0] if row else bytes(16))
                 if not row or not hmac.compare_digest(candidate,row[1]): raise web.HTTPUnauthorized()
+                if req.path=='/api/password':
+                    salt=secrets.token_bytes(16)
+                    async with lock:
+                        replacement=await asyncio.to_thread(derive,new,salt)
+                    db.execute('BEGIN IMMEDIATE')
+                    if not db.execute("""UPDATE members SET salt=?, hash=? WHERE name=? AND hash=? AND plan='preview'
+                        AND EXISTS(SELECT 1 FROM sessions WHERE id=? AND expires>?)""",
+                        (salt,replacement,name,candidate,sid,int(time.time()))).rowcount:
+                        raise web.HTTPUnauthorized()
+                    db.execute("DELETE FROM sessions WHERE name=?",(name,))
+                    db.commit()
+                    res=web.json_response({},headers={'Cache-Control':'no-store'})
+                    res.set_cookie(cookie,'',secure=True,httponly=True,samesite='Strict',max_age=0)
+                    return res
                 raw=secrets.token_urlsafe(32)
                 db.execute('DELETE FROM sessions WHERE id=?',(sid,))
                 if not db.execute("INSERT INTO sessions SELECT ?,name,? FROM members WHERE name=? AND hash=? AND plan='preview'",(digest(raw),now+3600,name,candidate)).rowcount:
@@ -71,7 +116,10 @@ def install(app,path,origin):
             else:
                 if not db.execute("SELECT 1 FROM sessions JOIN members USING(name) WHERE id=? AND plan='preview'",(sid,)).fetchone():
                     raise web.HTTPUnauthorized()
+                access=db.execute("""SELECT expires FROM access_events WHERE name=(SELECT name FROM sessions WHERE id=?)
+                                   ORDER BY revision DESC LIMIT 1""",(sid,)).fetchone()
                 data=await asyncio.to_thread(history.latest,path)
+                data["access"]={"plan":"preview","expires":access[0] if access else None}
                 events=data['provider_accepted']
                 for e in events: e.pop('event_key',None)
                 res=web.json_response(dict(data,performance=ledger.stats(events),billing=False))
@@ -79,6 +127,7 @@ def install(app,path,origin):
             return res
     app.router.add_post('/api/login',session)
     app.router.add_post('/api/logout',session)
+    app.router.add_post('/api/password',session)
     app.router.add_get('/api/dashboard',session)
     async def asset(req):
         name=req.path[1:] or 'index.html'

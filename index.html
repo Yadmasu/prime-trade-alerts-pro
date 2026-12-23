@@ -1062,7 +1062,9 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
   <button type="button" data-pro-tab="markets" aria-selected="false">Markets</button>
   <button type="button" data-pro-tab="history" aria-selected="false">History</button>
 </nav>
-<div class="pro-view-hint"><b>PRIME TRADE ALERTS PRO</b> · Hyperliquid market data · Confirmed entries only</div>
+<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;max-width:1120px;margin:auto;padding:8px 14px">
+<a href="./account.html" id="ledgerLink" style="color:#67e8c7;font-size:14px">Signal ledger</a>
+<select id="uiLang" aria-label="Language" style="width:auto;font-size:16px;min-height:44px"><option value="en">English</option><option value="am">አማርኛ</option><option value="ti">ትግርኛ</option></select></div>
 <main>
 <details class="panel" id="lab">
 <summary style="cursor:pointer;color:#a7e6d6;font-weight:700">Research · Position size &amp; replay</summary>
@@ -1084,7 +1086,8 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 <label>Stop<input id="stopInput" type="number" inputmode="decimal"></label>
 <label>Round trip · bps<input id="costInput" type="number" value="20" inputmode="decimal"></label>
 <label>Instrument<select id="instrument"><option value="crypto">Crypto</option><option value="stocks">Stocks</option><option value="cme">CME futures</option></select></label>
-<label id="points" hidden>USD per point<input id="pointValue" type="number" inputmode="decimal"></label>
+<label id="contracts" hidden>CME product · manual prices<select id="contract"><option value="">Choose product</option></select></label>
+<label id="points" hidden>USD per point<input id="pointValue" type="number" readonly inputmode="decimal"></label>
 </div>
 <button type="button" id="sizeBtn">Calculate size</button>
 <output id="sizing"></output>
@@ -1102,7 +1105,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
   <h1>PRO Trading Terminal <span style="font-size:11px;color:#dafa4b;vertical-align:middle;border:1px solid #6d8e40;padding:4px 7px;border-radius:7px">V6</span></h1>
 
   <div class="muted">
-    Hyperliquid perpetual signals with professional live charts.
+    Perpetual contracts can cause substantial losses. Research only.
     No automatic trading.
   </div>
 
@@ -1113,22 +1116,22 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 
   <div class="hero-actions">
     <span class="hero-chip">15m Entry</span>
-    <span class="hero-chip">1H Trend</span>
+    <span class="hero-chip">1H + 4H Trend</span>
     <span class="hero-chip">Volume Confirmation</span>
     <span class="hero-chip">No Auto Trading</span>
   </div>
 
   <div class="scanner-strip">
-    <div class="scanner-stat"><small>Background scanner</small><strong>SCHEDULED CHECKS</strong></div>
-    <div class="scanner-stat"><small>Scan interval</small><strong>CONFIGURED SCAN</strong></div>
-    <div class="scanner-stat"><small>Signal policy</small><strong>CONFIRMED ONLY · ALL ELIGIBLE MARKETS</strong></div>
+    <div class="scanner-stat"><small>Background scanner</small><strong>SEE PRIVATE LEDGER</strong></div>
+    <div class="scanner-stat"><small>Scan interval</small><strong>60s TARGET</strong></div>
+    <div class="scanner-stat"><small>Signal policy</small><strong>CONFIRMED ONLY</strong></div>
   </div>
 </section>
 
 <section class="panel" id="cryptoMarketPanel">
   <div class="section-title">
     <h2 style="margin:0">Crypto Market</h2>
-    <span class="live-dot">LIVE</span>
+    <small id="quoteStamp" role="status">Waiting for data</small>
   </div>
 
   <div class="market-summary">
@@ -1509,7 +1512,7 @@ let mode='multi';
 let selected=new Set(['15m','1h','4h']);
 let analysisSeq=0;
 let alertTimer=null;
-let alertBusy=false;
+
 let autoAnalyzeTimer=null;
 let lastSnapshot=null;
 function expireEntry(){
@@ -1702,6 +1705,7 @@ async function loadMarkets(){
   }
 
   if(!found.size)throw Error('No active markets verified');
+  $('quoteStamp').textContent=(failures.length?'Partial · ':'Snapshot · ')+new Date().toLocaleTimeString();
   marketInfo=found;
   markets=[...found.keys()].sort((a,b)=>a==='BTC'?-1:b==='BTC'?1:a.localeCompare(b));
 
@@ -1908,7 +1912,7 @@ function renderCryptoMarket(){
   // Preserve existing sorting, filters, search, and watchlist behavior.
 
   $('marketListStatus').textContent=
-    `Showing ${rows.length} of ${marketRows.length} live markets.`;
+    `Showing ${rows.length} of ${marketRows.length} markets in snapshot.`;
 
   if(!rows.length){
     $('cryptoMarketList').innerHTML=`
@@ -4493,10 +4497,8 @@ async function analyze(){
       confirmed
     );
 
-    recordSignal(
-      confirmed,
-      id
-    );
+    recordSignal(confirmed,id);
+    if(livePriceValid===true)announceVerified(confirmed,id);
 
     $('strategyMetric').textContent =
       $('strategy')
@@ -4603,85 +4605,10 @@ async function analyze(){
 
 }
 
-async function checkAlert(){
-
-  if(
-    alertBusy ||
-    document.hidden
-  ){
-    return;
-  }
-
-  const id =
-    $('market').value;
-
-  const info =
-    marketInfo.get(id);
-
-  if(
-    !info ||
-    info.kind !== 'perp'
-  ){
-    return;
-  }
-
-  alertBusy = true;
-
+function announceVerified(signal,id){
+  if(!signal?.confirmed||document.hidden||id!==$('market').value||
+     Date.now()<signal.time||Date.now()-signal.time>60000)return;
   try{
-
-    const[
-      candles15,
-      candles1h,
-      candles4h
-    ]=await Promise.all([
-      candles(
-        info.coin,
-        '15m',
-        13
-      ),
-      candles(
-        info.coin,
-        '1h',
-        17
-      ),
-      candles(info.coin,'4h',45)
-    ]);
-
-    const analysis =
-      evaluate(
-        candles15,
-        candles1h,
-        $('strategy').value
-      );
-
-    const signal =
-      confirmEntry(
-        candles15,
-        analysis,
-        candles1h,
-        candles4h
-      );
-
-    if(!signal.confirmed||!(Number(info.notional)>=MIN_24H_NOTIONAL && info.openInterest>=100000)){
-      return;
-    }
-
-    const valid =
-      await validatePrice(
-        info,
-        signal,
-        candles15
-      ).catch(()=>false);
-
-    if(!valid){
-      return;
-    }
-
-    recordSignal(
-      signal,
-      id
-    );
-
     const key =
       'yoyo-v41:'+
       id+':'+
@@ -4728,10 +4655,6 @@ async function checkAlert(){
     $('alertsStatus').textContent =
       'Alert check failed: '+
       error.message;
-
-  }finally{
-
-    alertBusy = false;
 
   }
 
@@ -5184,10 +5107,29 @@ loadMarkets()
   }
 
   analyze();
-
-  alertTimer=setInterval(()=>{
-    if(!document.hidden)analyze();
-  },15*60*1000);
+  let syncing=false;
+  async function refreshDirectory(){
+    if(document.hidden||syncing||Date.now()%900000<60000)return;
+    syncing=true;
+    const before=$('market').value;
+    try{
+      await loadMarkets();
+      if(before!==$('market').value)invalidate();
+    }catch{$('quoteStamp').textContent='Refresh failed · Previous snapshot';}
+    finally{syncing=false;}
+  }
+  setInterval(refreshDirectory,180000);
+  function nextClose(){
+    const due=Math.floor(Date.now()/900000)*900000+900000;
+    alertTimer=setTimeout(async()=>{
+      nextClose();
+      if(document.hidden)return;
+      await analyze();
+      if(Date.now()-due<35000&&lastSnapshot?.frames?.[0]?.at(-1)?.t!==due-900000)
+        setTimeout(()=>{if(!document.hidden&&Date.now()-due<55000)analyze();},10000);
+    },due+4000-Date.now());
+  }
+  nextClose();
 })
 .catch(error=>{
 
@@ -5402,6 +5344,27 @@ setInterval(()=>{
   const aiLang=document.getElementById('primeAiLanguage');
   try{const saved=localStorage.getItem('primeAiLanguage');if(['am','en','ti'].includes(saved))aiLang.value=saved;}catch(e){}
   const element=id=>document.getElementById(id),numInput=id=>element(id).valueAsNumber;
+  const ui=element('uiLang');
+  const translations=[
+    ['[data-pro-tab="dashboard"]','ቻርት','ቻርት'],
+    ['[data-pro-tab="analysis"]','ትንተና','ትንታነ'],
+    ['[data-pro-tab="markets"]','ገበያዎች','ዕዳጋታት'],
+    ['[data-pro-tab="history"]','ታሪክ','ታሪኽ'],
+    ['#ledgerLink','የምልክቶች ታሪክ','ታሪኽ ምልክታት'],
+    ['#lab summary','የግብይት መጠንና የታሪክ ሙከራ','መጠን ንግድን ታሪኻዊ ፈተናን'],
+    ['#sizeBtn','መጠኑን አስላ','መጠን ኣስላ'],
+    ['#runReplay','የ15 ደቂቃ ሻማዎችን ፈትሽ','ናይ 15 ደቒቕ ሽምዓታት ፈትን'],
+    ['#cryptoMarketPanel h2','የገበያ ዝርዝር','ዝርዝር ዕዳጋ'],
+    ['#clearHistory','አጽዳ','ኣጽሪ'],
+    ['.hero-panel .muted','ግብይት ኪሳራ ሊያስከትል ይችላል። ራስ ሰር ግብይት የለም።','ንግዲ ክሳራ ከስዕብ ይኽእል። ኣውቶማቲካዊ ንግዲ የለን።']
+  ].map(([q,am,ti])=>{const node=document.querySelector(q);return [node,{en:node.textContent,am,ti}];});
+  function translate(){
+    document.documentElement.lang=ui.value=aiLang.value;
+    for(const [node,labels] of translations)node.textContent=labels[ui.value];
+  }
+  translate();
+  ui.onchange=()=>{aiLang.value=ui.value;aiLang.dispatchEvent(new Event('change'));};
+  aiLang.addEventListener('change',translate);
   function refreshHealth(){
     const bars=lastSnapshot?.frames?.[0],end=bars?.at(-1)?.t+900000;
     const fresh=Number.isFinite(end)&&end===Math.floor(Date.now()/900000)*900000;
@@ -5415,11 +5378,25 @@ setInterval(()=>{
   setInterval(refreshHealth,15000);
   element('lab').addEventListener('toggle',refreshHealth);
   const venue=element('instrument'),buzz=element('haptic');
-  venue.onchange=()=>{element('points').hidden=venue.value!=='cme';};
+  const contract=element('contract');
+  for(const [symbol,multiple] of Object.entries(PrimeLab.contracts)){
+    contract.add(new Option(symbol+' · $'+multiple+'/point',symbol));
+  }
+  function clearSize(){element('sizing').textContent='';}
+  contract.onchange=()=>{
+    element('pointValue').value=PrimeLab.contracts[contract.value]??'';
+    clearSize();
+  };
+  venue.onchange=()=>{
+    element('contracts').hidden=element('points').hidden=venue.value!=='cme';
+    clearSize();
+  };
+  venue.onchange();
+  element('lab').addEventListener('input',clearSize);
   element('lab').oninput=()=>{element('sizing').textContent='';element('replayResult').textContent='';};
   element('sizeBtn').onclick=()=>{
     try{
-      const r=PrimeLab.risk(numInput('capital'),numInput('riskInput'),numInput('entryInput'),numInput('stopInput'),numInput('costInput'),venue.value==='cme'?numInput('pointValue'):1,venue.value!=='crypto');
+      const r=PrimeLab.risk(numInput('capital'),numInput('riskInput'),numInput('entryInput'),numInput('stopInput'),numInput('costInput'),venue.value==='cme'?Number(PrimeLab.contracts[contract.value]):1,venue.value!=='crypto');
       element('sizing').textContent=r.side+' · '+r.units+' units · estimated loss $'+r.loss.toFixed(2)+' · '+r.targets.map((v,i)=>'TP'+(i+1)+' '+Number(v.toPrecision(9))).join(' · ');
     }catch(e){element('sizing').textContent=e.message;}
   };

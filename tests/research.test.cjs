@@ -29,3 +29,8 @@ test('retest requires the EMA and breakout level to hold on a separate bar',()=>
   assert.equal(lab.held(rows,slow,d===1),false);
  }
 });
+test('futures sizing uses dollars per point and integer units',()=>{
+ for(const [key,value] of Object.entries({ES:50,MES:5,NQ:20,MNQ:2,GC:100,MGC:10,CL:1000,MCL:100,YM:5,MYM:.5,RTY:50,M2K:5})){
+  assert.equal(lab.risk(100000,1,100,99,0,lab.contracts[key],true).units,1000/value);
+ }
+});

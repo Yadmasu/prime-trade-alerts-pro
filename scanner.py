@@ -238,10 +238,10 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
         print(f"DEX directory unavailable error={type(error).__name__} retrying_known={len(dexes)}", flush=True)
 
     markets: list[Market] = []
-    for dex in dexes:
-        try:
-            data = await metadata(session, dex)
-        except Exception as error:
+    responses=await asyncio.gather(*(metadata(session,dex) for dex in dexes),return_exceptions=True)
+    for dex,data in zip(dexes,responses):
+        if isinstance(data,Exception):
+            error=data
             print(f"DEX scan incomplete dex={dex or 'default'} error={type(error).__name__}", flush=True)
             continue
         universe = (data[0] or {}).get("universe", [])
@@ -252,11 +252,15 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
                 continue
             context = contexts[index] if index < len(contexts) else {}
             coin = f"{dex}:{name}" if dex and ":" not in name else name
-            mid = float(context.get("midPx") or context.get("markPx") or 0)
-            notional = float(context.get("dayNtlVlm") or 0)
-            oi = float(context.get("openInterest") or 0)*mid
+            try:
+                mid = float(context.get("midPx") or context.get("markPx") or 0)
+                notional = float(context.get("dayNtlVlm") or 0)
+                oi = float(context.get("openInterest") or 0)*mid
+                precision=int(asset["szDecimals"])
+            except (KeyError,TypeError,ValueError,OverflowError):
+                continue
             if name and math.isfinite(mid) and mid > 0 and math.isfinite(oi) and oi>=100000:
-                markets.append(Market(coin, notional, mid, int(asset["szDecimals"])))
+                markets.append(Market(coin, notional, mid, precision))
     return markets
 
 
@@ -811,7 +815,11 @@ async def warm_trend_history(session, markets):
         return
 
 
+_scan_offset=0
+SCAN_BUDGET=50
+
 async def run_cycle() -> None:
+    global _scan_offset
     _cache_stats.clear()
     cycle_start = time.monotonic()
     connector = aiohttp.TCPConnector(limit=SCAN_CONCURRENCY)
@@ -828,11 +836,19 @@ async def run_cycle() -> None:
         now = int(time.time())
         state = {key: value for key, value in state.items() if now - int(value) < 14 * 86_400}
         seen = set()
-        candidates = sent = 0
+        candidates = sent = deferred = 0
+        deadline=cycle_start+SCAN_BUDGET
 
         async def scan_and_dispatch(market):
-            nonlocal candidates, sent
-            market, signal = await scan_market(session, semaphore, market, diagnostics)
+            nonlocal candidates, sent, deferred
+            # Bound read-only recovery only. Never cancel a provider write in flight.
+            try:
+                async with asyncio.timeout(max(0,deadline-time.monotonic())):
+                    market, signal = await scan_market(session, semaphore, market, diagnostics)
+            except TimeoutError:
+                deferred += 1
+                diagnostics['deferred_deadline'] += 1
+                return
             if not signal:
                 return
             key = f"{market.coin}:{signal['side']}:{signal['candle']}"
@@ -860,13 +876,17 @@ async def run_cycle() -> None:
                 print(f"Alert delivery failed market={market.coin} error={type(error).__name__}", flush=True)
 
         # Ready stream-backed markets must not queue behind historical REST recovery.
+        offset=_scan_offset%max(len(markets),1)
+        markets=markets[offset:]+markets[:offset]
         markets.sort(key=lambda m: (not has_current_history(m, "15m", 13),
                                     not has_current_history(m, "1h", 17),
                                     not has_current_history(m, "4h", 45)))
         await asyncio.gather(*(scan_and_dispatch(market) for market in markets))
+        _scan_offset=(offset+max(1,len(markets)-deferred)) if deferred else 0
+        print(f"Recovery deferred={deferred}",flush=True)
         print(f"Candle cache {dict(_cache_stats)}", flush=True)
         try:
-            cloud_history.record_scan(STATE_FILE.with_name("prime-history.sqlite3"),len(markets),None,DRY_RUN,candidates)
+            cloud_history.record_scan(STATE_FILE.with_name("prime-history.sqlite3"),len(markets),deferred,DRY_RUN,candidates)
             print("Private scan history saved",flush=True)
         except sqlite3.Error as exc:
             print("History unavailable",type(exc).__name__,flush=True)
