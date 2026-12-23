@@ -51,7 +51,7 @@ def install(app,path,origin):
     import history,ledger
     from urllib.parse import urlsplit
     u=urlsplit(origin)
-    if u.scheme!='https' or not u.hostname or u.netloc!=u.hostname or u.path or u.query or u.fragment:
+    if u.scheme!='https' or not u.hostname or u.netloc!=(u.hostname+(f':{u.port}' if u.port else '')) or u.path or u.query or u.fragment:
         raise ValueError('Require canonical HTTPS origin')
     accounts=Path(path).with_suffix('.members.sqlite3')
     connect(accounts).close()

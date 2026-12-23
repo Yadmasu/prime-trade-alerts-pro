@@ -86,3 +86,10 @@ def test_preview_access(tmp_path):
     with sqlite3.connect(path.with_suffix('.members.sqlite3')) as db:
         assert db.execute('SELECT plan FROM members').fetchone()[0]=='suspended'
         assert db.execute('SELECT count(*) FROM access_events').fetchone()[0]==2
+
+def test_origin(tmp_path):
+    import pytest
+    for origin in ['http://example.test','https://user@example.test','https://host.test/path','https://host.test?token=1']:
+        with pytest.raises(ValueError):
+            portal.install(history.application(tmp_path/'test.sqlite3',''),tmp_path/'test.sqlite3',origin)
+    portal.install(history.application(tmp_path/'test.sqlite3',''),tmp_path/'test.sqlite3','https://localhost:8443')
