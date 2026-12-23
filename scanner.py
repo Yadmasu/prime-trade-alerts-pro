@@ -676,13 +676,18 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
     for attempt in range(4):
         if not await verify_fresh_signal(session, market, signal):
             return False
+        # Expire queued pushes at the close of the same delivery window.
+        remaining = int(signal["candle"]/1000 + 900 + DELIVERY_WINDOW - time.time())
+        if remaining < 1 or remaining > DELIVERY_WINDOW:
+            return False
+        payload["ttl"] = remaining
         try:
             async with session.post(ONESIGNAL_API, headers=headers, json=payload, timeout=20) as response:
                 if response.status < 300:
                     receipt = await response.json(content_type=None)
                     notification_id = receipt.get("id") if isinstance(receipt, dict) else None
                     recipients = receipt.get("recipients") if isinstance(receipt, dict) else None
-                    if not notification_id or recipients == 0:
+                    if not notification_id or (recipients is not None and (type(recipients) is not int or recipients!=1)):
                         raise RuntimeError("OneSignal accepted request without a deliverable notification (no id or zero recipients)")
                     print(f"OneSignal accepted: notification_id={notification_id} recipients={recipients if recipients is not None else 'unknown'} market={market.coin}", flush=True)
                     return True
@@ -734,6 +739,8 @@ async def untouched_since_confirmation(session, market, signal):
         stamp = int(bar["t"])
         if stamp < start or stamp > now:
             continue
+        if stamp in seen or stamp%60000 or bar.get("s")!=market.coin or bar.get("i")!="1m" or bar.get("T")!=stamp+59999:
+            return False
         low, high = float(bar["l"]), float(bar["h"])
         if not 0 < low <= high or not math.isfinite(high):
             return False

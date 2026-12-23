@@ -24,6 +24,7 @@ def load(symbol, frame, step, end):
             raise ValueError('bad candle')
         if bars and bars[-1]['t']+step!=b['t']: raise ValueError('gap')
         bars.append(b)
+    if not bars: raise ValueError('no closed bars')
     if bars[-1]['t']+step!=end//step*step: raise ValueError('stale')
     return bars
 

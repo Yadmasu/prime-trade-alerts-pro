@@ -99,9 +99,9 @@ class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
         for side, target, stop in [("LONG", 104, 98), ("SHORT", 96, 102)]:
             signal = dict(candle=0, side=side, tp1=target, stop=stop)
             for extrema, expected in [((99,101), True), ((98,104),False), ((96,102),False), (None,False)]:
-                rows = [{"t":900000, "l":99,"h":101}]
+                rows = [{"t":900000,"s":"TEST","i":"1m","T":959999, "l":99,"h":101}]
                 if extrema:
-                    rows.append({"t":960000,"l":extrema[0],"h":extrema[1]})
+                    rows.append({"t":960000,"s":"TEST","i":"1m","T":1019999,"l":extrema[0],"h":extrema[1]})
                 with patch("scanner.post",return_value=rows), patch("scanner.time.time",return_value=961):
                     self.assertEqual(await scanner.untouched_since_confirmation(None, market, signal), expected)
 
