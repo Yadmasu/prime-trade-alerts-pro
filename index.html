@@ -1127,6 +1127,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
     <button data-mover="early">Early Setup Zone</button>
     <button data-mover="losers">Losers</button>
     <button data-mover="watchlist">★ Watchlist</button>
+    <button data-mover="confirmed" style="color:#21d6a5;border-color:#21d6a5">✓ Confirmed Signals</button>
     <button data-mover="cross">EMA CROSS</button>
   </div>
   <div id="crossControls" class="cross-controls hidden" aria-label="EMA Cross discovery settings">
@@ -1806,6 +1807,40 @@ function setCrossTimeframe(tf){
   scanCrosses();
 }
 
+let confirmedRows=[], confirmedBusy=false, confirmedDone=false, confirmedScanned=0, confirmedFailed=0, confirmedTotal=0;
+async function scanConfirmed(){
+  if(confirmedBusy||document.hidden||moverFilter!=='confirmed')return;
+  confirmedBusy=true;confirmedDone=false;confirmedRows=[];confirmedScanned=0;confirmedFailed=0;
+  const eligible=marketRows.filter(x=>Number(x.notional)>=MIN_24H_NOTIONAL&&Number(x.price)>0);
+  confirmedTotal=eligible.length;renderCryptoMarket();
+  let next=0;
+  const worker=async()=>{
+    while(next<eligible.length&&moverFilter==='confirmed'&&!document.hidden){
+      const item=eligible[next++],info=marketInfo.get(item.id);
+      try{
+        if(!info||info.kind!=='perp')throw Error('Missing market');
+        const [a,b,c]=await Promise.all([candles(info.coin,'15m',13),candles(info.coin,'1h',17),candles(info.coin,'4h',45)]);
+        if(a.length<110||b.length<95||c.length<95)throw Error('Incomplete candles');
+        const signal=confirmEntry(a,evaluate(a,b,$('strategy').value),b,c);
+        if(signal.confirmed&&await validatePrice(info,signal,a)){
+          confirmedRows.push({...signal,id:item.id,verifiedAt:Date.now()});
+        }
+      }catch(e){confirmedFailed++;}
+      confirmedScanned++;
+      if(moverFilter==='confirmed')renderCryptoMarket();
+      await new Promise(resolve=>setTimeout(resolve,350));
+    }
+  };
+  try{await Promise.all(Array.from({length:Math.min(2,eligible.length)},worker));}
+  finally{confirmedBusy=false;confirmedDone=confirmedScanned===confirmedTotal&&confirmedTotal>0;if(moverFilter==='confirmed')renderCryptoMarket();}
+}
+function renderConfirmedMarkets(query){
+  const now=Date.now();
+  const rows=confirmedRows.filter(x=>now-x.time>=0&&now-x.time<=1800000&&now-x.verifiedAt<=60000&&x.id.toUpperCase().includes(query));
+  $('marketListStatus').textContent=(confirmedBusy?'Scanning':confirmedDone?'Scan complete':'Scan incomplete')+' · '+confirmedScanned+'/'+confirmedTotal+' · '+confirmedFailed+' unavailable · live verification expires after 60s';
+  $('cryptoMarketList').innerHTML=rows.length?rows.map(x=>`<div class="history-row"><div style="width:100%"><b class="${x.side==='LONG'?'green':'red'}">${esc(x.id)} · ${esc(x.side)} · CONFIRMED</b><div class="muted mini">${ny(x.time)} · 11/11 checks at verification</div>${levelGrid(x)}<button type="button" data-confirmed-chart="${esc(x.id)}">Open live chart</button></div></div>`).join(''):'<div class="empty-state">'+(confirmedBusy?'Checking eligible markets…':confirmedDone&&!confirmedFailed?'No currently verified confirmed signals.':'No verified results; coverage incomplete.')+'</div>';
+}
+setInterval(()=>{if(moverFilter==='confirmed'&&!document.hidden){renderCryptoMarket();if(!confirmedBusy)scanConfirmed();}},60000);
 function renderCryptoMarket(){
   const query=$('cryptoSearch').value.toUpperCase().trim();
   $('crossControls').classList.toggle('hidden',moverFilter!=='cross');
@@ -1823,6 +1858,7 @@ function renderCryptoMarket(){
   $('fallingCount').textContent=falling;
   $('marketNotional').textContent='$'+compact(total);
 
+  if(moverFilter==='confirmed'){renderConfirmedMarkets(query);return;}
   if(['early','cross'].includes(moverFilter)){renderCrossList(query);return;}
 
   let rows=marketRows.filter(item=>
@@ -4908,6 +4944,7 @@ $('moverTabs')
     if(moverFilter==='early'){setCrossTimeframe('15m');return;}
     renderCryptoMarket();
     if(moverFilter==='cross')scanCrosses();
+    if(moverFilter==='confirmed')scanConfirmed();
 
   }
 );
@@ -4928,6 +4965,8 @@ $('cryptoMarketList')
   'click',
   event=>{
 
+    const chart=event.target.closest('[data-confirmed-chart]');
+    if(chart){const id=chart.dataset.confirmedChart;if(!marketInfo.has(id))return;$('search').value='';updateMarkets();$('market').value=id;analyze();$('liveChart')?.scrollIntoView({behavior:'smooth'});return;}
     const star =
       event.target.closest(
         '[data-watch-id]'
