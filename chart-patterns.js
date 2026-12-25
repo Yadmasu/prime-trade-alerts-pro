@@ -2,7 +2,7 @@
 (function(){
 'use strict';
 const types=['ABCD','Elliott 1–5','Elliott ABC','Double Top','Double Bottom',
-  'Head & Shoulders','Inverse Head & Shoulders','Triangle','Wedge','Bull Flag','Bear Flag'];
+  'Head & Shoulders','Inverse Head & Shoulders','Triangle','Wedge','Bull Flag','Bear Flag','Gartley','Bat','Butterfly','Crab'];
 
 // Small local k-nearest-neighbor classifier. Hand-labelled synthetic examples,
 // mirrored to start at a low. Distances measure shape, never odds of success.
@@ -79,6 +79,23 @@ function shape(p){
   if(kind==='wedge'&&e*(f-b)>0&&Math.min(Math.abs(e),Math.abs(f-b))>1)
     return result(8,labels,e>0?-1:1,e>0?e:f,e>0?f:e,10,edges);
 }
+// Harmonic candidates use confirmed alternating pivots and ratio tolerances.
+function harmonic(p){
+  const [X,A,B,C,D]=p;
+  const xa=Math.abs(A.v-X.v),ab=Math.abs(B.v-A.v),bc=Math.abs(C.v-B.v),cd=Math.abs(D.v-C.v);
+  if(!xa||!ab||!bc)return;
+  const dir=A.v>X.v?1:-1, b=ab/xa,c=bc/ab,d=Math.abs(D.v-A.v)/xa,e=cd/bc;
+  if(dir*(B.v-X.v)<=0||dir*(C.v-A.v)>=0||dir*(D.v-B.v)>=0||c<.382||c>.886)return;
+  const near=(v,n,t=.04)=>Math.abs(v-n)<=t;
+  let type;
+  if(near(b,.618)&&near(d,.786)&&e>=1.13&&e<=1.618)type='Gartley';
+  else if(b>=.382&&b<=.5&&near(d,.886)&&e>=1.618&&e<=2.618)type='Bat';
+  else if(near(b,.786)&&d>=1.23&&d<=1.618&&e>=1.618&&e<=2.618)type='Butterfly';
+  else if(b>=.382&&b<=.618&&near(d,1.618)&&e>=2.24&&e<=3.618)type='Crab';
+  if(!type)return;
+  const level=C.v,stop=D.v,height=Math.abs(C.v-D.v)*.618;
+  return {type,labels:['X','A','B','C','D'],p,dir,level,stop,height,edges:[]};
+}
 function detect(bars,enabled=types){
   if(!Array.isArray(bars)||bars.length<12||!enabled.length)return [];
   bars=bars.slice(-180);
@@ -89,7 +106,7 @@ function detect(bars,enabled=types){
   for(let end=swings.length;end>=4;end--){
     const last=swings[end-1];
     if(bars.length-last.i>16)break;
-    for(const count of [9,6,4]){
+    for(const count of [9,6,5,4]){
       if(count>end)continue;
       const p=swings.slice(end-count,end);
       if(p.slice(1).some((q,i)=>Math.abs(q.v-p[i].v)<1.5*noise))continue;
@@ -101,7 +118,7 @@ function detect(bars,enabled=types){
         if(depth<.23||depth>.79)continue;
         candidate={...correction,type:types[2],p,labels:'0 1 2 3 4 5 A B C'.split(' '),
           level:p[7].v,height:Math.abs(p[5].v-p[7].v)};
-      }else candidate=shape(p);
+      }else candidate=count===5?harmonic(p):shape(p);
       for(const m of [candidate].flat()){
         if(!m||!enabled.includes(m.type)||matches.some(n=>n.type===m.type))continue;
         const {level,stop,dir,height}=m,target=level+dir*height;
@@ -190,7 +207,9 @@ function refresh(){
   const lang=byId('uiLang').value;
   const t=(en,am,ti)=>lang==='am'?am:lang==='ti'?ti:en;
   const chosen=[...options.querySelectorAll(':checked')].map(i=>i.value);
-  const matches=source?detect(source.bars,chosen):[];
+  const durations={'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'3h':10800000,'4h':14400000,'1d':86400000};
+  const duration=source&&durations[source.tf.toLowerCase()];
+  const matches=source&&duration?detect(source.bars.filter(b=>b.t+duration<=Date.now()),chosen):[];
   const prior=picker.value;
   picker.replaceChildren();
   for(const item of matches)picker.add(new Option(item.type,item.type));
@@ -216,7 +235,7 @@ function refresh(){
     ['The range is narrowing.','የዋጋው ክልል እየጠበበ ነው።','ክልል ዋጋ እናጸበበ እዩ።'],
     ['A narrow pullback follows a sharp move.','ከፈጣን ለውጥ በኋላ ዋጋው በጥቂቱ ተመልሷል።','ድሕሪ ቅልጡፍ ለውጢ ዋጋ ብቑሩብ ተመሊሱ።']
   ];
-  const reason=t(...reasons[[0,1,2,3,4,5,5,6,6,7,7][types.indexOf(m.type)]]);
+  const reason=types.indexOf(m.type)>=11?t('XABCD Fibonacci ratios match the candidate pattern.','የXABCD Fibonacci መጠኖች ከፓተርኑ ጋር ይዛመዳሉ።','መጠናት XABCD Fibonacci ምስቲ ቅርጺ ይሰማምዑ።'):t(...reasons[[0,1,2,3,4,5,5,6,6,7,7][types.indexOf(m.type)]]);
   const action=m.other?t('Watch for a close outside','ከክልሉ ውጭ መዝጋቱን ጠብቅ','ካብዚ ደረት ወጻኢ ክዕጾ ተጸበ')+' '+fmt(m.stop)+' – '+fmt(m.level):
     t((m.confirmed?'Closed ':'Needs a close ')+side+' '+fmt(m.level),
       'ከ'+fmt(m.level)+' '+side+(m.confirmed?' ተዘግቷል':' መዝጋት አለበት'),
