@@ -139,7 +139,7 @@ function detect(bars,enabled=types){
   }
   return matches.sort((a,b)=>Number(b.confirmed)-Number(a.confirmed)||b.p.at(-1).t-a.p.at(-1).t);
 }
-if(typeof module==='object'){module.exports={detect,types};return;}
+if(typeof module==='object'){module.exports={detect,types,harmonic};return;}
 
 const byId=id=>document.getElementById(id);
 const toggle=byId('patternToggle'),panel=byId('patternPanel'),options=byId('patternOptions'),
