@@ -5478,12 +5478,23 @@ setInterval(()=>{
   aiLang.addEventListener('change',()=>{try{localStorage.setItem('primeAiLanguage',aiLang.value);}catch(e){}});
   document.getElementById('primeAskChatGPT').addEventListener('click',()=>{
     const status=document.getElementById('primeAiStatus');
-    if(!lastSnapshot||!Array.isArray(lastSnapshot.candles)||!lastSnapshot.candles.length){status.textContent='Load a chart first.';return;}
-    const lang={am:'Amharic',en:'English',ti:'Tigrinya'}[aiLang.value];
     const snap=lastSnapshot;
-    const prompt='Respond in '+lang+'. Analyze this Hyperliquid chart snapshot as research only. Check freshness, trend, support/resistance, EMA9/21, volume, structure and conditional LONG/SHORT/WAIT. Do not invent missing timeframes or entry levels. Market: '+snap.id+'; timeframe: '+snap.timeframe+'; snapshot: '+JSON.stringify({candles:snap.candles.slice(-60),analysis:snap.analysis,confirmed:snap.confirmed});
-    try{navigator.clipboard?.writeText(prompt).then(()=>{status.textContent='Chart prompt copied. Paste into ChatGPT if needed.';}).catch(()=>{status.textContent='Clipboard unavailable.';});}catch(e){}
+    if(!snap?.frames?.[0]?.length){status.textContent='Load a chart first.';return;}
+    const lang={am:'Amharic',en:'English',ti:'Tigrinya'}[aiLang.value]||'English';
+    const now=Date.now();
+    const round=n=>Number.isFinite(n)?Number(n.toPrecision(7)):null;
+    const frames=Object.fromEntries(['15m','1H','4H'].map((label,i)=>{
+      const bars=snap.frames[i],step=[900000,3600000,14400000][i];
+      if(!bars?.length)return [label,null];
+      const last=bars.at(-1),end=last.t+step,closes=bars.map(b=>b.c);
+      return [label,{count:bars.length,closedAt:new Date(end).toISOString(),ageSeconds:Math.floor((now-end)/1000),current:end===Math.floor(now/step)*step,ema9:round(ema(closes,9).at(-1)),ema21:round(ema(closes,21).at(-1)),volumeRatio:round(volumeRatio(bars)),candles:bars.slice(-12).map(b=>[b.t,b.o,b.h,b.l,b.c,b.v])}];
+    }));
+    const c=confirmEntry(...[snap.frames[0],snap.analysis,snap.frames[1],snap.frames[2]],now);
+    const confirmed=c.confirmed===true;
+    const payload={market:snap.id,display:snap.timeframe,asOf:new Date(now).toISOString(),columns:['openTimeMs','open','high','low','close','volume'],frames,confirmation:{confirmed,reason:c.reason,checks:c.checks,levels:confirmed?Object.fromEntries(['side','entry','stop','tp1','tp2','tp3'].map(k=>[k,c[k]])):null}};
+    const prompt='Respond in '+lang+'. Research only. Analyze trend, structure, support/resistance, EMA9/21, volume and freshness. Distinguish current candle data from the 60-second entry window. Give conditional LONG/SHORT/WAIT; no confirmed trade levels unless confirmation passes. Never invent missing data. '+JSON.stringify(payload);
     window.open('https://chatgpt.com/?q='+encodeURIComponent(prompt),'_blank','noopener,noreferrer');
+    status.textContent='ChatGPT analysis opened. If blocked, allow pop-ups and try again.';
   });
   // Timer is based on time boundaries, not synthetic market prices.
   setInterval(()=>{
