@@ -3406,6 +3406,46 @@ function drawCanvasChart(
     candleData.length-
     displayed.length;
 
+  // Educational controls; never modify the production signal engine.
+  let learning = document.getElementById('smartChartLearning');
+  if (!learning) {
+    learning = document.createElement('section');
+    learning.id = 'smartChartLearning';
+    learning.style.cssText = 'padding:10px;border:1px solid #30445e;border-radius:8px;margin:8px 0';
+    learning.innerHTML = '<strong>AI SMART CHART ANALYZER PRO</strong><div style="display:flex;flex-wrap:wrap;gap:12px;margin:8px 0"><label><input type="checkbox" id="smartAuto"> AI Auto Chart</label><label><input type="checkbox" id="smartLong" checked> LONG Entry Confirmation</label><label><input type="checkbox" id="smartShort" checked> SHORT Entry Confirmation</label><label><input type="checkbox" id="smartLearn" checked> Learning Mode</label></div><div id="smartExplanation" style="white-space:pre-line"></div>';
+    host.before(learning);
+  }
+  const smartAuto = document.getElementById('smartAuto');
+  const smartLong = document.getElementById('smartLong');
+  const smartShort = document.getElementById('smartShort');
+  const smartLearn = document.getElementById('smartLearn');
+  const smartExplanation = document.getElementById('smartExplanation');
+  const refreshSmart = () => {
+    const patternToggle = document.getElementById('patternToggle');
+    if(patternToggle && (patternToggle.getAttribute('aria-pressed') === 'true') !== smartAuto.checked) patternToggle.click();
+    smartExplanation.textContent = '';
+    if (!smartAuto.checked || !smartLearn.checked) return;
+    const p = confirmed?.confirmed ? confirmed : null;
+    const duration = tfMs[timeframe];
+    const lastClosed = candleData.filter(b => duration && b.t + duration <= Date.now()).at(-1);
+    const fresh = lastClosed && Date.now() - lastClosed.t - duration <= duration * 2;
+    const valid = p && Number.isFinite(p.time) && Date.now() >= p.time && Date.now()-p.time <= 1800000 && fresh &&
+      [p.entry,p.stop,p.tp1,p.tp2,p.tp3].every(v=>Number.isFinite(v)&&v>0);
+    const long = valid && p.stop<p.entry && p.entry<p.tp1 && p.tp1<p.tp2 && p.tp2<p.tp3;
+    const short = valid && p.stop>p.entry && p.entry>p.tp1 && p.tp1>p.tp2 && p.tp2>p.tp3;
+    const lang = document.getElementById('uiLang')?.value;
+    const am = lang==='am', ti=lang==='ti';
+    if (!(long&&smartLong.checked || short&&smartShort.checked)) {
+      smartExplanation.textContent = am?'WAIT — አዲስ የተረጋገጠ Entry የለም።':ti?'WAIT — ዝተረጋገጸ Entry የለን።':'WAIT — no fresh confirmed entry for selected direction.';
+      return;
+    }
+    smartExplanation.textContent = (long?'LONG':'SHORT')+' · Existing engine confirmation\\n'+
+      ['Entry','SL','TP1','TP2','TP3'].map((k,i)=>k+': '+priceFormatter.format([p.entry,p.stop,p.tp1,p.tp2,p.tp3][i])).join(' · ')+'\\n'+
+      (am?'SL የአደጋ መቆጣጠሪያ ነው፤ TP ግምት እንጂ ዋስትና አይደለም።':ti?'SL ንምቁጽጻር ሓደጋ፤ TP ውሕስነት ኣይኮነን።':'SL defines risk; targets are not guaranteed. Educational display only.');
+  };
+  [smartAuto,smartLong,smartShort,smartLearn].forEach(el=>el.onchange=refreshSmart);
+  refreshSmart();
+
   const plan =
     confirmed?.confirmed
       ? confirmed
