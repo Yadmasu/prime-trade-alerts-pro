@@ -9,6 +9,7 @@ import json
 import math
 import os
 import history as cloud_history
+import notification_archive
 from entry_rules import structure_ok, clear_path, valid_levels, stop_for, sequence, complete_frames
 import sqlite3
 import time
@@ -24,7 +25,7 @@ import aiohttp
 
 HL_API = "https://api.hyperliquid.xyz/info"
 ONESIGNAL_API = "https://api.onesignal.com/notifications"
-APP_URL = os.getenv("PRIME_ORIGIN","https://yadmasu.github.io/prime-trade-alerts-pro").rstrip("/")+"/"
+APP_URL = os.getenv("PRIME_ORIGIN","https://prime-v6-staging-production.up.railway.app" if os.getenv("PUSH_STATUS_TOKEN") else "https://yadmasu.github.io/prime-trade-alerts-pro").rstrip("/")+"/"
 APP_ID = os.getenv("ONESIGNAL_APP_ID", "79e44e90-939e-4b66-ab64-4012c91d044a")
 IPHONE_SUBSCRIPTION_ID = os.getenv("ONESIGNAL_SUBSCRIPTION_ID", "").strip()
 REST_KEY = os.getenv("ONESIGNAL_REST_API_KEY", "")
@@ -115,6 +116,21 @@ class Market:
     mid: float
     size_decimals: int = 0
     open_interest: float = 100000
+    unavailable: str = ""
+
+    def exclusions(self):
+        if self.unavailable:
+            return [self.unavailable]
+        reasons = []
+        if BTC_EXCLUDED and self.coin == "BTC":
+            reasons.append("btc_disabled")
+        if not math.isfinite(self.mid) or self.mid <= 0:
+            reasons.append("invalid_price")
+        if not math.isfinite(self.notional) or self.notional < MIN_24H_NOTIONAL:
+            reasons.append("daily_volume")
+        if not math.isfinite(self.open_interest) or self.open_interest < 100000:
+            reasons.append("open_interest")
+        return reasons
 
 
 def ema(values: list[float], period: int) -> list[float]:
@@ -213,10 +229,12 @@ async def metadata(session, dex=""):
 
 
 _known_dexes = ("",)
+_directory_errors = []
 
 
 async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
     global _known_dexes
+    _directory_errors.clear()
     dexes = [""]
     try:
         rows = await post(session, {"type": "perpDexs"})
@@ -235,6 +253,7 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
                 dexes.append(name)
         _known_dexes = tuple(dexes)
     except Exception as error:
+        _directory_errors.append("perpDexs")
         dexes = list(_known_dexes)
         print(f"DEX directory unavailable error={type(error).__name__} retrying_known={len(dexes)}", flush=True)
 
@@ -242,6 +261,7 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
     responses=await asyncio.gather(*(metadata(session,dex) for dex in dexes),return_exceptions=True)
     for dex,data in zip(dexes,responses):
         if isinstance(data,Exception):
+            _directory_errors.append(dex or "native")
             error=data
             print(f"DEX scan incomplete dex={dex or 'default'} error={type(error).__name__}", flush=True)
             continue
@@ -249,7 +269,10 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
         contexts = data[1] or []
         for index, asset in enumerate(universe):
             name = asset.get("name", "")
-            if asset.get("isDelisted") or (BTC_EXCLUDED and name == "BTC"):
+            if asset.get("isDelisted"):
+                continue
+            if not name:
+                _directory_errors.append((dex or "native") + "/unnamed")
                 continue
             context = contexts[index] if index < len(contexts) else {}
             coin = f"{dex}:{name}" if dex and ":" not in name else name
@@ -258,9 +281,9 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
                 notional = float(context.get("dayNtlVlm") or 0)
                 oi = float(context.get("openInterest") or 0)*mid
                 precision=int(asset["szDecimals"])
-            except (KeyError,TypeError,ValueError,OverflowError):
-                continue
-            if name and math.isfinite(mid) and mid > 0 and math.isfinite(oi):
+            except (AttributeError,KeyError,TypeError,ValueError,OverflowError):
+                markets.append(Market(coin,0,0,0,0,"invalid_metadata"))
+            else:
                 markets.append(Market(coin, notional, mid, precision, oi))
     return markets
 
@@ -296,7 +319,8 @@ def ingest_candle(item, pending, subscribed, now):
     try:
         start = int(item["t"])
         row = {key: float(item[key]) for key in ("o", "h", "l", "c", "v")}
-        if (start % duration or start > now or not all(map(math.isfinite, row.values()))
+        if (item.get("T",start+duration-1) != start+duration-1 or
+                start % duration or start > now or not all(map(math.isfinite, row.values()))
                 or row["l"] <= 0 or row["v"] < 0
                 or row["l"] > min(row["o"], row["c"])
                 or row["h"] < max(row["o"], row["c"])):
@@ -613,7 +637,7 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
                 print(f"Missing closed 15m candle market={market.coin}", flush=True)
                 if diagnostics is not None: diagnostics["stale_15m"] += 1
                 return market, None
-            if now_ms - close_ms > DELIVERY_WINDOW * 1000:
+            if now_ms - close_ms >= DELIVERY_WINDOW * 1000:
                 if diagnostics is not None: diagnostics["awaiting_next_close"] += 1
                 return market, None
             if not volume_ratio(rows15) >= MIN_VOLUME_RATIO:
@@ -684,6 +708,13 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
     if not REST_KEY or not IPHONE_SUBSCRIPTION_ID:
         print("Push delivery unavailable: configure the original iPhone subscription and REST key", flush=True)
         return False
+    archive=STATE_FILE.with_name("prime-history.sqlite3")
+    if "history_hash" not in signal:
+        return False
+    rows=_history_cache.get((market.coin,"15m",13),[])
+    snapshot=[row for row in rows if signal["first"]<=row["t"]<=signal["candle"]]
+    if not await asyncio.to_thread(notification_archive.prepare,archive,signal,snapshot):
+        return False
     headers = {"Authorization": f"Key {REST_KEY}", "Content-Type": "application/json"}
     payload = {
         "app_id": APP_ID,
@@ -711,6 +742,7 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
                     recipients = receipt.get("recipients") if isinstance(receipt, dict) else None
                     if not notification_id or (recipients is not None and (type(recipients) is not int or recipients!=1)):
                         raise RuntimeError("OneSignal accepted request without a deliverable notification (no id or zero recipients)")
+                    await asyncio.to_thread(notification_archive.acknowledge,archive,signal["chart_id"],notification_id)
                     print(f"OneSignal accepted: notification_id={notification_id} recipients={recipients if recipients is not None else 'unknown'} market={market.coin}", flush=True)
                     return True
                 message = await response.text()
@@ -778,6 +810,29 @@ async def untouched_since_confirmation(session, market, signal):
             and all(t in seen for t in range(start, received + 1, 60_000)))
 
 
+def executable_quote_ok(book, market, signal, now_ms):
+    """Check spread against the replay's per-side slippage allowance, then executable risk."""
+    try:
+        bid, ask = (float(level[0]["px"]) for level in book["levels"])
+        if not (book["coin"] == market.coin and 0 <= now_ms-int(book["time"]) <= 15000
+                and 0 < bid < ask < math.inf and (ask-bid)/(ask+bid) <= .0005):
+            return False
+        d = {"LONG":1, "SHORT":-1}[signal["side"]]
+        price = ask if d == 1 else bid
+        risk = d*(price-signal["stop"])/price
+        return (.015-1e-10 <= risk <= .03+1e-10 and d*(signal["tp1"]-price)>0
+                and abs(price-signal["entry"]) <= signal["max_drift"])
+    except (KeyError,IndexError,TypeError,ValueError,OverflowError):
+        return False
+
+
+async def check_book(session, market, signal):
+    started = int(time.time()*1000)
+    book = await post(session, {"type":"l2Book","coin":market.coin})
+    now = int(time.time()*1000)
+    return (started//60000 == now//60000 and executable_quote_ok(book,market,signal,now))
+
+
 async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
     """Fail closed on stale or unverifiable prices immediately before sending."""
     try:
@@ -803,7 +858,10 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
                  else signal["tp1"] < current < signal["stop"])
         )
+        minute = int(time.time()//60)
         return (eligible and await untouched_since_confirmation(session, market, signal)
+                and await check_book(session, market, signal)
+                and int(time.time()//60) == minute
                 and 0 <= time.time() - signal["candle"] / 1000 - 900 < DELIVERY_WINDOW)
     except Exception as error:
         print(f"Pre-send validation unavailable market={market.coin} error={type(error).__name__}", flush=True)
@@ -852,13 +910,20 @@ SCAN_BUDGET=50
 
 async def run_cycle() -> None:
     global _scan_offset
+    _directory_errors.clear()
     _cache_stats.clear()
     cycle_start = time.monotonic()
     connector = aiohttp.TCPConnector(limit=SCAN_CONCURRENCY)
     async with aiohttp.ClientSession(connector=connector, trust_env=True) as session:
         markets = await discover_markets(session)
         print(f"Discovered {len(markets)} active markets; ANT={[m.coin for m in markets if m.coin.split(':')[-1].upper() == 'ANT']}", flush=True)
-        markets = [m for m in markets if math.isfinite(m.notional) and m.notional >= MIN_24H_NOTIONAL and m.open_interest >= 100000]
+        inventory = {}
+        for m in markets:
+            reasons = m.exclusions()
+            inventory[m.coin] = dict(excluded=reasons,
+                volume_usd=m.notional if math.isfinite(m.notional) else None,
+                oi_usd=m.open_interest if math.isfinite(m.open_interest) else None)
+        markets = [m for m in markets if not inventory[m.coin]["excluded"]]
         _stream_markets.clear()
         _stream_markets.update(market.coin for market in markets)
         print(f"Scanning {len(markets)} liquid perpetual markets", flush=True)
@@ -876,8 +941,14 @@ async def run_cycle() -> None:
             # Bound read-only recovery only. Never cancel a provider write in flight.
             try:
                 async with asyncio.timeout(max(0,deadline-time.monotonic())):
-                    market, signal = await scan_market(session, semaphore, market, diagnostics)
+                    gates = Counter()
+                    market, signal = await scan_market(session, semaphore, market, gates)
+                    diagnostics.update(gates)
+                    inventory[market.coin].update(
+                        result="candidate" if signal else next(iter(gates), "unclassified"),
+                        elapsed_s=round(time.monotonic()-cycle_start,3))
             except TimeoutError:
+                inventory[market.coin]["result"]="deferred"
                 deferred += 1
                 diagnostics['deferred_deadline'] += 1
                 return
@@ -936,6 +1007,17 @@ async def run_cycle() -> None:
                                     not has_current_history(m, "4h", 45)))
         await asyncio.gather(*(scan_and_dispatch(market) for market in markets))
         _scan_offset=(offset+max(1,len(markets)-deferred)) if deferred else 0
+        elapsed = time.monotonic()-cycle_start
+        report = dict(at_ms=int(time.time()*1000),duration_s=round(elapsed,3),
+                      directory_errors=list(_directory_errors),eligible=len(markets),
+                      deferred=deferred,dry=DRY_RUN,markets=inventory)
+        try:
+            path = STATE_FILE.with_name("scan-coverage.json")
+            temp = path.with_suffix(".tmp")
+            temp.write_text(json.dumps(report,allow_nan=False))
+            temp.replace(path)
+        except OSError as exc:
+            print("Coverage write failed",type(exc).__name__,flush=True)
         print(f"Recovery deferred={deferred}",flush=True)
         print(f"Candle cache {dict(_cache_stats)}", flush=True)
         try:
@@ -982,6 +1064,7 @@ async def resolve_phone():
 
 async def main() -> None:
     await resolve_phone()
+    await notification_archive.start_worker(STATE_FILE.with_name("prime-history.sqlite3"))
     await cloud_history.start(STATE_FILE.with_name("prime-history.sqlite3"))
     if RUN_ONCE:
         await scan_loop()

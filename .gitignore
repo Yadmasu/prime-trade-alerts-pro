@@ -2,3 +2,5 @@
 .venv/
 __pycache__/
 signal_state.json
+
+scan-coverage.json

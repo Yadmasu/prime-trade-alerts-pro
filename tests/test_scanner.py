@@ -114,7 +114,7 @@ class FreshPriceTests(unittest.IsolatedAsyncioTestCase):
             (100,2000000,4000,False),
         ]:
             data = [{"universe":[{"name":"TEST"}]},[{"midPx":str(px),"openInterest":"5000","dayNtlVlm":str(notional)}]]
-            with patch("scanner.untouched_since_confirmation",return_value=True), patch("scanner.post",return_value=data), patch("scanner.time.time",return_value=now):
+            with patch("scanner.check_book",return_value=True), patch("scanner.untouched_since_confirmation",return_value=True), patch("scanner.post",return_value=data), patch("scanner.time.time",return_value=now):
                 self.assertEqual(await scanner.verify_fresh_signal(None,market,signal),expected)
 
 

@@ -1379,7 +1379,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
   <div id="signalQuality" class="quality-grid" aria-label="Signal confirmation checklist"></div>
 
   <p class="muted mini">
-    ENTRY, STOP LOSS and TP1–TP3 appear only after the signal is confirmed. A checklist score is not a win probability.
+    WAIT levels are potential prices only. The weighted score is not a win probability.
   </p>
 </section>
 
@@ -1536,10 +1536,11 @@ let autoAnalyzeTimer=null;
 let lastSnapshot=null;
 function expireEntry(){
   const snap=lastSnapshot;
-  if(!snap?.confirmed?.confirmed)return;
+  if(!snap?.confirmed?.checks?.fresh)return;
   const age=Date.now()-snap.confirmed.time;
   if(age>=0&&age<900000)return;
-  snap.confirmed={confirmed:false,reason:'Expired · Entry window closed. See History.',checks:{fresh:false}};
+  snap.confirmed={...snap.confirmed,confirmed:false,reason:'Expired · Waiting for the latest closed candle.',preview:null,
+    checks:{...snap.confirmed.checks,fresh:false}};
   renderConfirmed(snap.confirmed,snap.id);
   renderSignalQuality(snap.confirmed,marketInfo.get(snap.id),false);
   $('localNote').textContent=PrimeLab.note($('primeAiLanguage').value,snap);
@@ -2663,7 +2664,9 @@ async function candles(
 
     if(
       valid &&
-      candle.t+duration <= Date.now() &&
+      item.s===coin && item.i===interval &&
+      Number(item.T)===candle.t+duration-1 &&
+      candle.t+duration <= now &&
       candle.h >= candle.l &&
       candle.c > 0 &&
       candle.o > 0
@@ -3035,8 +3038,8 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now()){
   const failed=Object.keys(checks).filter(k=>!['vwap','opening'].includes(k)&&!checks[k]);
   if(!opening)failed.push('session data');
   if(quality<8)failed.push('quality below 8');
-  const preview=directional?{side,entry,stop,tp1:entry+d*2*risk,tp2:entry+d*3*risk,tp3:entry+d*4*risk}:null;
-  if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.join(', '),checks,quality,preview};
+  const preview=directional&&checks.fresh&&Math.min(entry,stop,entry+d*4*risk)>0?{side,vr,entry,stop,tp1:entry+d*2*risk,tp2:entry+d*3*risk,tp3:entry+d*4*risk}:null;
+  if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.join(', '),checks,quality,preview,time:end};
   return {...analysis,...opening,...preview,preview,quality,vr,a,riskPct,time:end,candle:last.t,last,confirmed:true,reason:'CONFIRMED',checks};
 
 }
@@ -3053,12 +3056,12 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
     ['Fresh 15m candle',checks.fresh],
     ['24h volume ≥ $1M',info?Number(info.notional)>=MIN_24H_NOTIONAL:null],
     ['Open interest ≥ $100K',info?Number(info.openInterest)>=100000:null],
-    ['Live price verified',liveValid]
+    [signal.confirmed?'Entry quote verified':'Live price verified',liveValid]
   ];
 
   const passed=rows.filter(([,v])=>v===true).length;
-  const score=signal.quality??0;
-  $('signalQuality').innerHTML='<div class="quality-item"><span>Quality score · '+passed+'/'+rows.length+' checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
+  const score=Number.isFinite(signal.quality)?signal.quality:'—';
+  $('signalQuality').innerHTML='<div class="quality-item"><span>Weighted quality · '+passed+'/'+rows.length+' checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
     const state=value===true?'pass':value===false?'fail':'';
     const text=value===true?'PASS':value===false?'WAIT':'PENDING';
     return `<div class="quality-item ${state}"><span>${esc(label)}</span><b>${text}</b></div>`;
@@ -3258,7 +3261,7 @@ function renderConfirmed(
         No estimated entry is presented as executable.
       </p>
 
-      ${signal.preview?'<b>Potential '+signal.preview.side+' · WAIT · No entry</b>':''}
+      ${signal.preview?'<b>Potential '+esc(id)+' '+signal.preview.side+' · WAIT · No entry</b>':''}
       ${levelGrid(signal.preview||{})}
 
     `;
@@ -3303,7 +3306,17 @@ function renderConfirmed(
 
   `;
 
-}async function validatePrice(info, signal, candles15){
+}
+
+async function liveBook(coin){
+  const book=await api({type:'l2Book',coin});
+  const bid=Number(book.levels?.[0]?.[0]?.px),ask=Number(book.levels?.[1]?.[0]?.px);
+  const age=Date.now()-Number(book.time);
+  if(book.coin!==coin||!(age>=0&&age<=15000&&bid>0&&ask>bid&&Number.isFinite(ask)))return null;
+  return {bid,ask};
+}
+
+async function validatePrice(info, signal, candles15){
   if(info.kind !== 'perp' || !['LONG','SHORT'].includes(signal.side)) return false;
   const start=Number(signal.candle)+900000, now=Date.now();
   if(!Number.isFinite(start)||now<start||now-start>=900000||
@@ -3329,12 +3342,18 @@ function renderConfirmed(
   const context=data[1][index]||{},middle=Number(context.midPx),mark=Number(context.markPx);
   const current=Number.isFinite(middle)&&middle>0?middle:mark;
   const notional=Number(context.dayNtlVlm),averageRange=atr(candles15);
+  const book=await liveBook(info.coin);
+  if(!book||(book.ask-book.bid)/(book.ask+book.bid)>.0005)return false;
+  const executable=signal.side==='LONG'?book.ask:book.bid;
   const age=Date.now()-start;
   // If a minute rolled over while fetching the live quote, coverage is no longer complete.
   if(Math.floor(Date.now()/60000)!==Math.floor(now/60000)) return false;
   if(!Number.isFinite(current)||current<=0||!Number.isFinite(notional)||notional<MIN_24H_NOTIONAL||
      !Number.isFinite(Number(context.openInterest)*current)||!(Number(context.openInterest)*current>=100000)||!Number.isFinite(averageRange)||averageRange<=0||age<0||age>=900000) return false;
   const drift=Math.min(signal.entry*.005,averageRange*.35);
+  const execRisk=Math.abs(executable-signal.stop)/executable;
+  if(!(execRisk>=.015-1e-10&&execRisk<=.03+1e-10&&Math.abs(executable-signal.entry)<=drift&&
+      (signal.side==='LONG'?signal.stop<executable&&executable<signal.tp1:signal.tp1<executable&&executable<signal.stop)))return false;
   const liveRisk=Math.abs(current-signal.stop)/current;
   return liveRisk>=.015-1e-10&&liveRisk<=.03+1e-10&&Math.abs(current-signal.entry)<=drift&&
     (signal.side==='LONG'?signal.stop<current&&current<signal.tp1:signal.tp1<current&&current<signal.stop);
@@ -3436,7 +3455,7 @@ function drawCanvasChart(
     learning.id = 'smartChartLearning';
     learning.style.cssText = 'padding:10px;border:1px solid #30445e;border-radius:8px;margin:8px 0';
     learning.innerHTML = '<strong>AI SMART CHART ANALYZER PRO</strong><div style="display:flex;flex-wrap:wrap;gap:12px;margin:8px 0"><label><input type="checkbox" id="smartAuto"> AI Auto Chart</label><label><input type="checkbox" id="smartLong" checked> LONG Entry Confirmation</label><label><input type="checkbox" id="smartShort" checked> SHORT Entry Confirmation</label><label><input type="checkbox" id="smartLearn" checked> Learning Mode</label></div><div id="smartExplanation" style="white-space:pre-line"></div>';
-    host.before(learning);
+    canvas.before(learning);
   }
   const smartAuto = document.getElementById('smartAuto');
   const smartLong = document.getElementById('smartLong');
@@ -3452,7 +3471,7 @@ function drawCanvasChart(
     const duration = tfMs[timeframe];
     const lastClosed = candleData.filter(b => duration && b.t + duration <= Date.now()).at(-1);
     const fresh = lastClosed && Date.now() - lastClosed.t - duration <= duration * 2;
-    const valid = p && Number.isFinite(p.time) && Date.now() >= p.time && Date.now()-p.time <= 1800000 && fresh &&
+    const valid = p && Number.isFinite(p.time) && Date.now() >= p.time && Date.now()-p.time < 900000 && fresh &&
       [p.entry,p.stop,p.tp1,p.tp2,p.tp3].every(v=>Number.isFinite(v)&&v>0);
     const long = valid && p.stop<p.entry && p.entry<p.tp1 && p.tp1<p.tp2 && p.tp2<p.tp3;
     const short = valid && p.stop>p.entry && p.entry>p.tp1 && p.tp1>p.tp2 && p.tp2>p.tp3;
@@ -3463,7 +3482,7 @@ function drawCanvasChart(
       return;
     }
     smartExplanation.textContent = (long?'LONG':'SHORT')+' · Existing engine confirmation\\n'+
-      ['Entry','SL','TP1','TP2','TP3'].map((k,i)=>k+': '+priceFormatter.format([p.entry,p.stop,p.tp1,p.tp2,p.tp3][i])).join(' · ')+'\\n'+
+      ['Entry','SL','TP1','TP2','TP3'].map((k,i)=>k+': '+fmt([p.entry,p.stop,p.tp1,p.tp2,p.tp3][i])).join(' · ')+'\\n'+
       (am?'SL የአደጋ መቆጣጠሪያ ነው፤ TP ግምት እንጂ ዋስትና አይደለም።':ti?'SL ንምቁጽጻር ሓደጋ፤ TP ውሕስነት ኣይኮነን።':'SL defines risk; targets are not guaranteed. Educational display only.');
   };
   [smartAuto,smartLong,smartShort,smartLearn].forEach(el=>el.onchange=refreshSmart);
@@ -4553,6 +4572,11 @@ async function analyze(){
 
     }
 
+    if(sequence !== analysisSeq)return;
+    if(!confirmed.confirmed && livePriceValid===null){
+      // A current two-sided book does not authorize an entry during WAIT.
+      livePriceValid=await liveBook(info.coin).then(book=>!!book).catch(()=>false);
+    }
     if(sequence !== analysisSeq){
       return;
     }
@@ -5177,7 +5201,7 @@ window.addEventListener(
 );
 
 resetOutputs(
-  'Auto analysis is starting. ENTRY, SL and TP1–TP3 appear only after confirmation.'
+  'Loading closed candles for the setup preview.'
 );
 
 syncButtons();
@@ -5215,6 +5239,19 @@ loadMarkets()
     },due+4000-Date.now());
   }
   nextClose();
+  setInterval(async()=>{
+    if(document.hidden||$('analyze').disabled||!lastSnapshot)return;
+    const snap=lastSnapshot,seq=analysisSeq;
+    if(snap.confirmed.confirmed||!snap.confirmed.checks?.fresh){
+      await analyze();
+      return;
+    }
+    const info=marketInfo.get(snap.id);
+    if(!info||info.kind!=='perp')return;
+    const valid=await liveBook(info.coin).then(Boolean).catch(()=>false);
+    if(seq===analysisSeq&&snap===lastSnapshot&&snap.confirmed.checks.fresh)
+      renderSignalQuality(snap.confirmed,info,valid);
+  },60000);
 })
 .catch(error=>{
 

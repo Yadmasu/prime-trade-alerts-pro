@@ -6,7 +6,30 @@ const labels={
  ti:['ታሪኽ ምልክታት','መለለዪ','መሕለፊ ቃል','እቶ','ኣሐድስ','ውጻእ','ንግዲ ክሳራ ከስዕብ ይኽእል። ንመጽናዕቲ ጥራይ። ኣውቶማቲካዊ ንግድን ክፍሊትን የለን።','ዝተረጋገጸ ውጽኢት የለን','ብመለለዪኹም እተዉ']};
 const words=()=>labels[el('language').value];
 let timer,version=0;
+async function notifications(before){
+ const current=version;
+ const target=el('receipts');
+ if(!before)target.replaceChildren();
+ try{
+  const data=await request('notifications'+(before?'?before='+encodeURIComponent(before):''));
+  if(current!==version)return;
+  for(const event of data.events){
+   const link=document.createElement('a');
+   link.href='notification.html?id='+encodeURIComponent(event.id);
+   link.textContent=[new Date(event.at*1000).toISOString(),event.signal.kind==='test'?'TEST ONLY':
+     event.signal.market+' '+event.signal.side,event.status].join(' · ');
+   target.append(link,document.createElement('br'));
+  }
+  if(!target.childElementCount)target.textContent='No saved notifications.';
+  el('older').hidden=!data.before;
+  el('older').onclick=()=>notifications(data.before);
+ }catch{
+  if(current===version)target.textContent='Notification history unavailable.';
+ }
+}
+el('notifications').ontoggle=()=>{if(el('notifications').open)notifications();};
 function reset(){
+ el('receipts').replaceChildren();el('older').hidden=true;el('notifications').open=false;
  el("change").reset();
  el("recover").reset();el("generate").reset();el("secret").textContent='';
  el("forgot").hidden=false;
@@ -26,6 +49,7 @@ async function show(){
   if(n!==version)return;
   reset();el('forgot').hidden=true;el('login').hidden=true;el('panel').hidden=false;
   el('access').textContent=d.access.expires?'Preview ends '+new Date(d.access.expires*1000).toLocaleString():'Invitation access · No recurring charges';
+  if(location.hash==='#notifications')el('notifications').open=true;
   const s=d.scans[0],p=d.performance;
   el('health').textContent=s?(Date.now()/1000-s.at>180?'STALE · ':'')+(s.dry?'DRY RUN':'Scanner')+' · '+s.markets+' eligible · '+(s.deferred??'unknown')+' deferred · '+new Date(s.at*1000).toLocaleString():'No scanner evidence';
   el('summary').textContent=p.closed?p.closed+' simulated closes':words()[7];
@@ -41,7 +65,7 @@ async function show(){
    }
    el('rows').append(card);
   }
-  timer=setTimeout(function tick(){if(el('change').parentElement.open){timer=setTimeout(tick,60000);}else show();},60000);
+  timer=setTimeout(function tick(){if(el('notifications').open||el('change').parentElement.open){timer=setTimeout(tick,60000);}else show();},60000);
  }catch(e){if(n===version){reset();el('status').textContent=e.message;}}
 }
 el('language').onchange=()=>{

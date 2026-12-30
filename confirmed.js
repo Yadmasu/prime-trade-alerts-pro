@@ -121,8 +121,8 @@ async function prepareSharing(signal){
 async function openSignal(){
   const id=new URLSearchParams(location.search).get("signal");requireValue(/^[a-f0-9]{32}$/.test(id||""));
   const key=new URL("signal-cache/"+id,location.href);
-  const cache=await caches.open("prime-confirmed-v1");
-  let receipt=await cache.match(key.href);
+  const cache=await caches.open("prime-confirmed-v1").catch(()=>null);
+  let receipt=await cache?.match(key.href);
   if(!receipt){
     const response=await fetch("api/receipt/"+id,{cache:"no-store"});
     if(response.ok)receipt=response;
@@ -130,15 +130,27 @@ async function openSignal(){
   }
   if(!receipt)throw Error("This device has no saved push for this signal.");
   const s=await receipt.json();
+  if(s.kind==="test"){
+    byId("status").textContent=(s.title||"TEST")+" · TEST ONLY · No trade";
+    return;
+  }
   for(const k of ["first","candle","anchor","entry","stop","tp1","tp2","tp3","orh","orl","anchored_vwap","size_decimals"])if(typeof s[k]==="string"&&/^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(s[k]))s[k]=Number(s[k]);
   requireValue(s.chart_id===id && Number.isSafeInteger(s.candle)&&s.candle+period<=Date.now());
   requireValue(typeof s.market==="string"&&s.market.length>0&&s.market.length<=100&&Number.isSafeInteger(s.first)&&s.first<s.candle&&s.candle%period===0);
   const historyKey=new URL("signal-cache/"+id+"/candles",location.href);
-  let saved=await cache.match(historyKey.href), rows, fallback, raw;
+  let saved=await cache?.match(historyKey.href), rows, fallback, raw;
+  if(!saved && !s.saved_rows && s.candle+period*4900<Date.now()){
+    const archive=await fetch("api/receipt/"+id,{cache:"no-store"}).catch(()=>null);
+    if(archive?.ok)s.saved_rows=(await archive.json()).saved_rows;
+  }
   for(let attempt=0;attempt<2;attempt++){
   try{
 
   if(saved){raw=await saved.json();}
+  else if(s.saved_rows?.length){
+    raw=s.saved_rows.map(r=>({...r,s:s.market,i:"15m",T:r.t+period-1}));
+    delete s.saved_rows;
+  }
   else{
     const response=await fetch("https://api.hyperliquid.xyz/info",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({type:"candleSnapshot",req:{coin:s.market,interval:"15m",startTime:s.first,endTime:s.candle+period-1}})});
     if(!response.ok)throw Error("Market history is temporarily unavailable.");raw=await response.json();
@@ -177,7 +189,7 @@ async function openSignal(){
   byId("status").hidden=true;
   byId("exchange").href="https://app.hyperliquid.xyz/trade/"+encodeURIComponent(s.market);
   prepareSharing(s).catch(()=>{byId("shareStatus").textContent="Chart image export unavailable.";});
-  if(!saved)await cache.put(historyKey.href,new Response(JSON.stringify(raw))).catch(()=>{});
+  if(cache&&!saved)await cache.put(historyKey.href,new Response(JSON.stringify(raw))).catch(()=>{});
   window.addEventListener("resize",()=>draw(s,rows));
 }
 function retryChart(){
@@ -186,6 +198,10 @@ function retryChart(){
   button.style.cssText="display:block;margin-top:12px;padding:10px;font:inherit";
   button.onclick=()=>location.reload();
   byId("status").append(button);
+  const login=document.createElement("a");
+  login.href="account.html#notifications";
+  login.textContent=" Sign in to notification history";
+  byId("status").append(login);
 }
 function showMarket(s,rows,reason="Signal verification failed."){
   const market={market:s.market,anchor:Infinity};

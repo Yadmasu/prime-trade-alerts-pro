@@ -16,13 +16,13 @@ class Delivery(IsolatedAsyncioTestCase):
                 self.assertEqual(counter[reason],1)
 
     async def test_iphone_only(self):
-        s=dict(candle=0,side='SHORT',entry=100,stop=102,tp1=96,tp2=94,tp3=92,quality=9,volume=2,chart_id='a'*32)
+        s=dict(candle=0,side='SHORT',entry=100,stop=102,tp1=96,tp2=94,tp3=92,quality=9,volume=2,first=-900000,history_hash='mock',chart_id='a'*32)
         m=scanner.Market('TEST',2000000,100,2)
         session=MagicMock()
         response=AsyncMock(status=200)
         response.json.return_value={'id':'provider-test','recipients':1}
         session.post.return_value.__aenter__.return_value=response
-        with patch.object(scanner.time,"time",return_value=910),patch.multiple(scanner,DRY_RUN=False,REST_KEY='mock',IPHONE_SUBSCRIPTION_ID='phone',verify_fresh_signal=AsyncMock(return_value=True)):
+        with patch("notification_archive.prepare",return_value=True), patch("notification_archive.acknowledge"), patch.object(scanner.time,"time",return_value=910),patch.multiple(scanner,DRY_RUN=False,REST_KEY='mock',IPHONE_SUBSCRIPTION_ID='phone',verify_fresh_signal=AsyncMock(return_value=True)):
             for _ in range(2):
                 self.assertTrue(await scanner.send_push(session,m,s))
             a,b=[c.kwargs['json'] for c in session.post.call_args_list]

@@ -1,7 +1,7 @@
 """Invite-only staging. Run python portal.py DB USER to set/reset a password locally."""
 from aiohttp import web
 from pathlib import Path
-import hashlib,hmac,secrets,sqlite3,time,asyncio,re,os
+import json,hashlib,hmac,secrets,sqlite3,time,asyncio,re,os
 from contextlib import closing
 
 def connect(path):
@@ -61,6 +61,7 @@ def install(app,path,origin):
     cookie='__Host-prime'
     attempts=[]
     lock=asyncio.Lock()
+    import notification_archive
     import recovery
     recovery.install(app,accounts,origin,lock,derive)
     async def health(req):
@@ -75,6 +76,22 @@ def install(app,path,origin):
         except sqlite3.Error:
             scan=None
         status='stale' if not scan or not 0<=time.time()-scan['at']<=180 else 'partial' if scan['deferred'] else 'current'
+        if scan:
+            try:
+                coverage=json.loads(Path(path).with_name("scan-coverage.json").read_text())
+                if abs(scan["at"]-coverage["at_ms"]/1000)<3:
+                    markets=coverage["markets"]
+                    scan["discovered"]=len(markets)
+                    scan["excluded"]=sum(bool(m["excluded"]) for m in markets.values())
+                    scan["duration_s"]=coverage["duration_s"]
+                    scan["data_errors"]=sum(m.get("result","").startswith(
+                        ("insufficient","stale","market_data_error","incomplete","unclosed","unclassified"))
+                        for m in markets.values())
+                    if status=="current" and (coverage["directory_errors"] or
+                            scan["data_errors"] or scan["duration_s"]>60):
+                        status="partial"
+            except (OSError,KeyError,ValueError,TypeError):
+                pass
         return web.json_response(dict(status=status,scan=scan,billing=False),headers={'Cache-Control':'no-store'})
     app.router.add_get('/api/health',health)
     def digest(raw): return hashlib.sha256(raw.encode()).digest()
@@ -136,7 +153,14 @@ def install(app,path,origin):
             else:
                 if not db.execute("SELECT 1 FROM sessions JOIN members USING(name) WHERE id=? AND plan='preview'",(sid,)).fetchone():
                     raise web.HTTPUnauthorized()
+                if req.path=='/api/notifications':
+                    items=await notification_archive.lookup(path,before=req.query.get('before'))
+                    return web.json_response(items,headers={"Cache-Control":"private, no-store"})
                 if req.path.startswith('/api/receipt/'):
+                    record=await notification_archive.lookup(path,req.match_info["chart_id"])
+                    if record and record.get("status")!="prepared":
+                        item=dict(record["signal"],saved_rows=record.get("candles",[]))
+                        return web.json_response(item,headers={"Cache-Control":"private, no-store"})
                     item = await asyncio.to_thread(history.receipt, path, req.match_info["chart_id"])
                     if not item:
                         raise web.HTTPNotFound()
@@ -154,10 +178,20 @@ def install(app,path,origin):
     app.router.add_post('/api/logout',session)
     app.router.add_post('/api/password',session)
     app.router.add_get('/api/dashboard',session)
+    app.router.add_get('/api/notifications',session)
+
+    async def legacy_link(req):
+        ident=req.query.get("id","")
+        if not ident:
+            raise web.HTTPFound('/account.html#notifications')
+        if not re.fullmatch('[a-f0-9]{32}',ident):
+            raise web.HTTPBadRequest()
+        raise web.HTTPFound('/confirmed.html?signal='+ident)
+    app.router.add_get('/notification.html',legacy_link)
     app.router.add_get('/api/receipt/{chart_id:[a-f0-9]{32}}', session)
     async def asset(req):
         name=req.path[1:] or 'index.html'
-        return web.FileResponse(Path(__file__).parent/name,headers={'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})
+        return web.FileResponse(Path(__file__).parent/name,headers={'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})
     for name in ('','index.html','locale.js','research.js','ema-cross.js','chart-patterns.js','chart-extras.js','share-card.js','confirmed.html','confirmed.js','manifest.webmanifest','icon.svg','OneSignalSDKWorker.js','account.js','account.html'):
         app.router.add_get('/'+name,asset)
 if __name__=='__main__':

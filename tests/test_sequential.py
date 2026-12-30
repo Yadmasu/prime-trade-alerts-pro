@@ -47,3 +47,12 @@ def test_permanent_and_unique(tmp_path,monkeypatch):
             scanner.record_acceptance(str(t),market,{"candle":t})
     with sqlite3.connect(tmp_path/"prime-history.sqlite3") as db:
         assert db.execute("SELECT count(*) FROM accepted").fetchone()[0]==2
+
+
+def test_liquidity_accounting_includes_multiple_reasons(monkeypatch):
+    monkeypatch.setattr(scanner,'BTC_EXCLUDED',False)
+    monkeypatch.setattr(scanner,'MIN_24H_NOTIONAL',1e6)
+    assert scanner.Market('BTC',1e6,100,2,1e5).exclusions()==[]
+    assert scanner.Market('xyz:X',1e6-1,100,2,1e5-1).exclusions()==['daily_volume','open_interest']
+    assert scanner.Market('X',2e6,float('nan'),0,0).exclusions()==['invalid_price','open_interest']
+    assert scanner.Market('X',0,0,0,0,'invalid_metadata').exclusions()==['invalid_metadata']
