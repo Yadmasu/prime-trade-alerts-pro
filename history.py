@@ -21,7 +21,9 @@ def latest(path):
         if 'accepted' in tables:
             for row in db.execute("SELECT * FROM accepted ORDER BY accepted_at DESC LIMIT 100"):
                 signal=json.loads(row["signal"])
-                events.append(dict(at=row["accepted_at"],symbol=row["symbol"],event_key=row["event_key"],replay=outcomes.get(row["event_key"]),**{k:signal.get(k) for k in ("side","entry","stop","tp1","tp2","tp3")}))
+                expiry = signal.get("expires_at")
+                status = "Expired" if expiry and time.time()*1000>=expiry else signal.get("status")
+                events.append(dict(status=status,at=row["accepted_at"],symbol=row["symbol"],event_key=row["event_key"],replay=outcomes.get(row["event_key"]),**{k:signal.get(k) for k in ("quality","chart_id","confirmed_at","expires_at","side","entry","stop","tp1","tp2","tp3")}))
         return dict(scans=scans,provider_accepted=events)
 
 def application(path,token):
@@ -46,3 +48,14 @@ async def start(path):
     await runner.setup()
     await web.TCPSite(runner,'0.0.0.0',int(os.getenv("PORT","8080"))).start()
     return runner
+
+
+def receipt(path, chart_id):
+    """Only called after portal authentication. Older receipts predate market field."""
+    with sqlite3.connect(path,timeout=1) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accepted'").fetchone():
+            return None
+        row = db.execute("SELECT symbol,signal FROM accepted WHERE json_extract(signal,'$.chart_id')=? LIMIT 1",
+                         (chart_id,)).fetchone()
+        if row:
+            return dict(json.loads(row[1]), market=row[0])

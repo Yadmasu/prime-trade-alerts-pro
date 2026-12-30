@@ -74,3 +74,18 @@ def clear_path(hours, side, entry, target):
     if side=="LONG":
         return not entry < max(float(x['h']) for x in hours[-24:]) < target
     return side=="SHORT" and not target < min(float(x['l']) for x in hours[-24:]) < entry
+
+
+def sequence(rows, side):
+    """Latest closed six-bar break, first held touch, next bar confirmation only."""
+    d = 1 if side == "LONG" else -1
+    high, low = ("h", "l") if d == 1 else ("l", "h")
+    for j in range(-3, -11, -1):
+        level = max(d*r[high] for r in rows[j-6:j])
+        if d*rows[j]["c"] <= level:
+            continue
+        if any(d*r["c"] <= level for r in rows[j+1:]):
+            return j, False
+        touch = next((i for i in range(j+1, -1) if d*rows[i][low] <= level), None)
+        return j, touch == -2
+    return None, False

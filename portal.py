@@ -136,6 +136,11 @@ def install(app,path,origin):
             else:
                 if not db.execute("SELECT 1 FROM sessions JOIN members USING(name) WHERE id=? AND plan='preview'",(sid,)).fetchone():
                     raise web.HTTPUnauthorized()
+                if req.path.startswith('/api/receipt/'):
+                    item = await asyncio.to_thread(history.receipt, path, req.match_info["chart_id"])
+                    if not item:
+                        raise web.HTTPNotFound()
+                    return web.json_response(item,headers={"Cache-Control":"private, no-store"})
                 access=db.execute("""SELECT expires FROM access_events WHERE name=(SELECT name FROM sessions WHERE id=?)
                                    ORDER BY revision DESC LIMIT 1""",(sid,)).fetchone()
                 data=await asyncio.to_thread(history.latest,path)
@@ -149,6 +154,7 @@ def install(app,path,origin):
     app.router.add_post('/api/logout',session)
     app.router.add_post('/api/password',session)
     app.router.add_get('/api/dashboard',session)
+    app.router.add_get('/api/receipt/{chart_id:[a-f0-9]{32}}', session)
     async def asset(req):
         name=req.path[1:] or 'index.html'
         return web.FileResponse(Path(__file__).parent/name,headers={'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})

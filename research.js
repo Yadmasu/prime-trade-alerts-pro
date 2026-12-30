@@ -13,7 +13,7 @@ const PrimeLab=(()=>{
   function note(lang,s){
     const words={en:['Close','Rising','Falling','Flat','No confirmed entry'],am:['የመዝጊያ ዋጋ','ወደ ላይ','ወደ ታች','ለውጥ የለም','የተረጋገጠ መግቢያ የለም'],ti:['ዋጋ መዕጸዊ','ይውስኽ ኣሎ','ይንኪ ኣሎ','ለውጢ የለን','ዝተረጋገጸ መእተዊ የለን']}[lang];
     const bars=s.candles, last=bars.at(-1).c, prev=bars.at(-2).c, alert=s.confirmed;
-    const usable=alert?.confirmed===true && Date.now()>=alert.time && Date.now()-alert.time<=60000;
+    const usable=alert?.confirmed===true && Date.now()>=alert.time && Date.now()-alert.time<900000;
     return [s.id,s.timeframe,words[0]+' '+last,words[last>prev?1:last<prev?2:3],usable?alert.side:words[4]].join(' · ');
   }
   function held(rows,slow,long){

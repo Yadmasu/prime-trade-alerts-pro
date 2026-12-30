@@ -26,8 +26,8 @@ class Delivery(IsolatedAsyncioTestCase):
             for _ in range(2):
                 self.assertTrue(await scanner.send_push(session,m,s))
             a,b=[c.kwargs['json'] for c in session.post.call_args_list]
-            self.assertEqual(a['ttl'],50)
-            with patch.object(scanner.time,'time',return_value=960):
+            self.assertEqual(a["ttl"],scanner.DELIVERY_WINDOW-10)
+            with patch.object(scanner.time,'time',return_value=900+scanner.DELIVERY_WINDOW):
                 self.assertFalse(await scanner.send_push(session,m,s))
             self.assertEqual(a['include_subscription_ids'],['phone'])
             self.assertEqual(a['idempotency_key'],b['idempotency_key'])

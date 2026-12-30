@@ -1538,8 +1538,8 @@ function expireEntry(){
   const snap=lastSnapshot;
   if(!snap?.confirmed?.confirmed)return;
   const age=Date.now()-snap.confirmed.time;
-  if(age>=0&&age<=60000)return;
-  snap.confirmed={confirmed:false,reason:'Entry window closed. See History.',checks:{fresh:false}};
+  if(age>=0&&age<900000)return;
+  snap.confirmed={confirmed:false,reason:'Expired · Entry window closed. See History.',checks:{fresh:false}};
   renderConfirmed(snap.confirmed,snap.id);
   renderSignalQuality(snap.confirmed,marketInfo.get(snap.id),false);
   $('localNote').textContent=PrimeLab.note($('primeAiLanguage').value,snap);
@@ -2997,26 +2997,48 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now()){
   const trendStructure=after.every((p,i)=>isLong?p>before[i]:p<before[i]);
   const stop=isLong?Math.min(range(h)[1]-.1*ha,entry-1.5*ha,entry*.985):Math.max(range(h)[0]+.1*ha,entry+1.5*ha,entry*1.015);
   const risk=Math.abs(entry-stop),riskPct=risk/entry,age=clock-(last.t+900000),opening=openingRangeAndVwap(candles15);
-  const previous=candles15.slice(-7,-1);
+  const d=isLong?1:-1;
+  let breakout=false,retest=false,aligned=false;
+  for(let j=close.length-3;j>=close.length-10;j--){
+    const level=Math.max(...candles15.slice(j-6,j).map(r=>isLong?r.h:-r.l));
+    if(d*close[j]<=level)continue;
+    breakout=true;
+    const cutoff=candles15[j].t+900000;
+    aligned=fast.slice(j).every((x,i)=>d*(x-slow[j+i])>0)&&
+      [[candles1h,3600000],[candles4h,14400000]].every(([bars,step])=>{
+        const n=bars.filter(r=>r.t+step<=cutoff).length;
+        for(let k=n;k<=bars.length;k++)if(higher(bars.slice(0,k))!==side)return false;
+        return true;
+      });
+    const rest=candles15.slice(j+1,-1);
+    retest=close.slice(j+1).every(x=>d*x>level)&&
+      rest.findIndex(r=>(isLong?r.l:-r.h)<=level)===rest.length-1;
+    break;
+  }
   const edge=isLong?Math.max(...candles1h.slice(-24).map(x=>x.h)):Math.min(...candles1h.slice(-24).map(x=>x.l));
   const space=(isLong?1:-1)*(edge-entry);
   const checks={
     trend:directional&&ha>0&&trendStructure&&higher(candles1h)===side&&higher(candles4h)===side,
     volume:Number.isFinite(vr)&&vr>=1.5,
-    cross:directional&&Array.from({length:8},(_,i)=>close.length-1-i).some(i=>isLong?fast[i-1]<=slow[i-1]&&fast[i]>slow[i]:fast[i-1]>=slow[i-1]&&fast[i]<slow[i]),
+    cross:directional&&aligned,
     vwap:opening&&directional?(isLong?entry>opening.vwap:entry<opening.vwap):null,
     opening:opening&&directional?(isLong?entry>opening.orh:entry<opening.orl):null,
-    retest:directional&&PrimeLab.held(candles15,slow,isLong),
+    retest:directional&&retest,
     clearance:directional&&!(space>0&&space<2*risk),
-    breakout:directional&&(isLong?entry>Math.max(...previous.map(c=>c.h)):entry<Math.min(...previous.map(c=>c.l))),
-    candle:directional&&Number.isFinite(a)&&a>0&&(isLong?entry>last.o&&entry>fast.at(-1)&&entry-last.o>=a*.20:entry<last.o&&entry<fast.at(-1)&&last.o-entry>=a*.20),
+    breakout:directional&&breakout,
+    candle:directional&&a>0&&d*(entry-last.o)>0&&d*(entry-fast.at(-1))>0,
     risk:directional&&Number.isFinite(riskPct)&&riskPct>=.015-1e-10&&riskPct<=.03+1e-10,
-    fresh:age>=0&&age<=60000
+    fresh:age>=0&&age<900000
   };
-  const failed=Object.entries(checks).filter(([,v])=>v!==true).map(([k])=>k);
-  if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.join(', '),checks};
-  const direction=isLong?1:-1;
-  return {...analysis,...opening,side,entry,stop,tp1:entry+direction*2*risk,tp2:entry+direction*3*risk,tp3:entry+direction*4*risk,vr,a,riskPct,time:last.t+900000,candle:last.t,last,confirmed:true,reason:'CONFIRMED',checks};
+  const quality=[checks.trend,checks.cross,checks.breakout,checks.retest,checks.volume,
+    checks.vwap,checks.vwap,checks.opening,d*(entry-last.o)>=.2*a,vr>=2].filter(Boolean).length;
+  const failed=Object.keys(checks).filter(k=>!['vwap','opening'].includes(k)&&!checks[k]);
+  if(!opening)failed.push('session data');
+  if(quality<8)failed.push('quality below 8');
+  const preview=directional?{side,entry,stop,tp1:entry+d*2*risk,tp2:entry+d*3*risk,tp3:entry+d*4*risk}:null;
+  if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.join(', '),checks,quality,preview};
+  return {...analysis,...opening,...preview,preview,quality,vr,a,riskPct,time:end,candle:last.t,last,confirmed:true,reason:'CONFIRMED',checks};
+
 }
 
 function renderSignalQuality(signal={},info=null,liveValid=null){
@@ -3024,9 +3046,9 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
   const rows=[
     ['15m + 1H + 4H trend',checks.trend],
     ['Volume ≥ 1.5×',checks.volume],
-    ['EMA9/21 cross',checks.cross],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
-    ['Structure break',checks.breakout],['EMA21 retest',checks.retest],['24h range clearance',checks.clearance],
-    ['Strong candle close',checks.candle],
+    ['EMA9/21 alignment',checks.cross],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
+    ['Structure break',checks.breakout],['Held level retest',checks.retest],['24h range clearance',checks.clearance],
+    ['Directional candle close',checks.candle],
     ['Risk 1.5%–3%',checks.risk],
     ['Fresh 15m candle',checks.fresh],
     ['24h volume ≥ $1M',info?Number(info.notional)>=MIN_24H_NOTIONAL:null],
@@ -3035,8 +3057,7 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
   ];
 
   const passed=rows.filter(([,v])=>v===true).length;
-  const score=passed===rows.length&&signal.confirmed?
-    8+Number(signal.vr>=2)+Number(Math.abs(signal.last.c-signal.last.o)>=signal.a):'—';
+  const score=signal.quality??0;
   $('signalQuality').innerHTML='<div class="quality-item"><span>Quality score · '+passed+'/'+rows.length+' checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
     const state=value===true?'pass':value===false?'fail':'';
     const text=value===true?'PASS':value===false?'WAIT':'PENDING';
@@ -3204,8 +3225,8 @@ function renderConfirmed(
       volume:'Volume ≥ 1.5×',
       fresh:'Fresh completed 15m candle',
       pullback:'EMA9/21 cross + VWAP + OR',
-      breakout:'6-bar structure break',retest:'Held retest and EMA21 touch',clearance:'24h high or low before TP1',
-      candle:'Strong candle close'
+      breakout:'6-bar structure break',retest:'Held level retest',clearance:'24h high or low before TP1',
+      candle:'Directional candle close'
     };
     const missing = Object.entries(checkLabels)
       .filter(([key])=>signal.checks?.[key]===false)
@@ -3237,7 +3258,8 @@ function renderConfirmed(
         No estimated entry is presented as executable.
       </p>
 
-      ${levelGrid({})}
+      ${signal.preview?'<b>Potential '+signal.preview.side+' · WAIT · No entry</b>':''}
+      ${levelGrid(signal.preview||{})}
 
     `;
 
@@ -3264,7 +3286,7 @@ function renderConfirmed(
     </div>
 
     <p class="green">
-      <b>CONFIRMED · 15m + 1H + 4H</b>
+      <b>CONFIRMED · Active · ${signal.quality}/10 · ${new Date(signal.time).toISOString()}</b>
     </p>
 
     <p class="muted">
@@ -3284,7 +3306,7 @@ function renderConfirmed(
 }async function validatePrice(info, signal, candles15){
   if(info.kind !== 'perp' || !['LONG','SHORT'].includes(signal.side)) return false;
   const start=Number(signal.candle)+900000, now=Date.now();
-  if(!Number.isFinite(start)||now<start||now-start>60000||
+  if(!Number.isFinite(start)||now<start||now-start>=900000||
      ![signal.entry,signal.stop,signal.tp1].every(Number.isFinite)) return false;
   // Match the scanner's fail-closed history gate, including the current minute.
   const raw=await api({type:'candleSnapshot',req:{coin:info.coin,interval:'1m',startTime:start,endTime:now}});
@@ -3311,9 +3333,10 @@ function renderConfirmed(
   // If a minute rolled over while fetching the live quote, coverage is no longer complete.
   if(Math.floor(Date.now()/60000)!==Math.floor(now/60000)) return false;
   if(!Number.isFinite(current)||current<=0||!Number.isFinite(notional)||notional<MIN_24H_NOTIONAL||
-     !Number.isFinite(Number(context.openInterest)*current)||!(Number(context.openInterest)*current>=100000)||!Number.isFinite(averageRange)||averageRange<=0||age<0||age>60000) return false;
+     !Number.isFinite(Number(context.openInterest)*current)||!(Number(context.openInterest)*current>=100000)||!Number.isFinite(averageRange)||averageRange<=0||age<0||age>=900000) return false;
   const drift=Math.min(signal.entry*.005,averageRange*.35);
-  return Math.abs(current-signal.entry)<=drift&&
+  const liveRisk=Math.abs(current-signal.stop)/current;
+  return liveRisk>=.015-1e-10&&liveRisk<=.03+1e-10&&Math.abs(current-signal.entry)<=drift&&
     (signal.side==='LONG'?signal.stop<current&&current<signal.tp1:signal.tp1<current&&current<signal.stop);
 }
 
@@ -4523,7 +4546,7 @@ async function analyze(){
           ...confirmed,
           confirmed:false,
           reason:
-            'Live price could not be verified; no confirmed entry'
+            'Missed · Live price or entry conditions could not be verified'
         };
 
       }
@@ -4669,7 +4692,7 @@ async function analyze(){
 
 function announceVerified(signal,id){
   if(!signal?.confirmed||document.hidden||id!==$('market').value||
-     Date.now()<signal.time||Date.now()-signal.time>60000)return;
+     Date.now()<signal.time||Date.now()-signal.time>=900000)return;
   try{
     const key =
       'yoyo-v41:'+

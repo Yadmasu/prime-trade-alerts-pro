@@ -9,7 +9,7 @@ import json
 import math
 import os
 import history as cloud_history
-from entry_rules import structure_ok, clear_path, valid_levels, stop_for, retest_level, complete_frames
+from entry_rules import structure_ok, clear_path, valid_levels, stop_for, sequence, complete_frames
 import sqlite3
 import time
 import uuid
@@ -99,10 +99,10 @@ async def pace_request(weight, history_ready=None):
 async def extend_cooldown(seconds):
     # Every request already consults this shared deadline before reserving weight.
     await asyncio.to_thread(reserve_budget, 0, seconds)
-MIN_VOLUME_RATIO = max(1.5, float(os.getenv("MIN_VOLUME_RATIO", "1.5")))
+MIN_VOLUME_RATIO = max(1.0, float(os.getenv("MIN_VOLUME_RATIO", "1.5")))
 MIN_24H_NOTIONAL = max(1000000, float(os.getenv("MIN_24H_NOTIONAL", "1000000")))
-MAX_SIGNAL_AGE = int(os.getenv("MAX_SIGNAL_AGE_SECONDS", "1800"))
-DELIVERY_WINDOW = min(60, MAX_SIGNAL_AGE)
+MAX_SIGNAL_AGE = int(os.getenv("MAX_SIGNAL_AGE_SECONDS", "900"))
+DELIVERY_WINDOW = MAX_SIGNAL_AGE if MAX_SIGNAL_AGE in (300, 900, 1800) else 900
 BTC_EXCLUDED = os.getenv("BTC_EXCLUDED", "false").lower() == "true"
 DRY_RUN = os.getenv("DRY_RUN", "true").lower() not in ("false", "0", "no")
 RUN_ONCE = os.getenv("RUN_ONCE", "false").lower() == "true"
@@ -114,6 +114,7 @@ class Market:
     notional: float
     mid: float
     size_decimals: int = 0
+    open_interest: float = 100000
 
 
 def ema(values: list[float], period: int) -> list[float]:
@@ -259,8 +260,8 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
                 precision=int(asset["szDecimals"])
             except (KeyError,TypeError,ValueError,OverflowError):
                 continue
-            if name and math.isfinite(mid) and mid > 0 and math.isfinite(oi) and oi>=100000:
-                markets.append(Market(coin, notional, mid, precision))
+            if name and math.isfinite(mid) and mid > 0 and math.isfinite(oi):
+                markets.append(Market(coin, notional, mid, precision, oi))
     return markets
 
 
@@ -327,7 +328,8 @@ async def stream_candles():
             pending = {}
             subscribed = set()
             try:
-                async with session.ws_connect("wss://api.hyperliquid.xyz/ws", heartbeat=20) as ws:
+                async with session.ws_connect("wss://api.hyperliquid.xyz/ws", heartbeat=20,
+                                              proxy=os.getenv("HTTPS_PROXY")) as ws:
                     last_message = time.monotonic()
                     next_sync = 0
                     while True:
@@ -507,41 +509,37 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     short_aligned = (ema9_15[-1] < ema21_15[-1] and
                      rows1h[-1]["c"] < ema9_1h[-1] < ema21_1h[-1] and
                      rows4h[-1]["c"] < ema9_4h[-1] < ema21_4h[-1])
-    cross_up, cross_down = recent_crosses(ema9_15, ema21_15)
-    long_ready = long_aligned and cross_up and last["c"] > anchored_vwap and last["c"] > orh
-    short_ready = short_aligned and cross_down and last["c"] < anchored_vwap and last["c"] < orl
-    if not (long_ready or short_ready):
-        if not (long_aligned or short_aligned):
-            return reject('trend_alignment')
-        if not ((long_aligned and cross_up) or (short_aligned and cross_down)):
-            return reject('EMA_cross')
-        if not ((long_aligned and last['c'] > anchored_vwap) or (short_aligned and last['c'] < anchored_vwap)):
-            return reject('anchored_VWAP')
-        return reject('opening_range_breakout')
-    side = "LONG" if long_ready else "SHORT"
+    if not (long_aligned or short_aligned):
+        return reject("trend_alignment")
+    side = "LONG" if long_aligned else "SHORT"
+    direction = 1 if long_aligned else -1
+    j, held = sequence(rows15, side)
+    if j is None:
+        return reject("structure_break")
+    if any(direction*(fast-slow) <= 0 for fast,slow in zip(ema9_15[j:],ema21_15[j:])):
+        return reject("EMA_alignment")
+    # At breakout only the higher bars already closed at that time were knowable.
+    cutoff = rows15[j]["t"] + 900_000
+    for bars, fast, slow, step in ((rows1h,ema9_1h,ema21_1h,3600000),
+                                   (rows4h,ema9_4h,ema21_4h,14400000)):
+        k = -1
+        while k >= -len(bars) and bars[k]["t"] + step > cutoff:
+            k -= 1
+        if k < -len(bars) or not all(direction*r["c"] > direction*x > direction*y
+                                     for r,x,y in zip(bars[k:],fast[k:],slow[k:])):
+            return reject("trend_at_break")
+    if not held:
+        return reject("no_held_retest")
     average_range = atr(rows15)
     vr = volume_ratio(rows15)
-    if not math.isfinite(average_range) or not math.isfinite(vr) or vr < MIN_VOLUME_RATIO:
-        return reject('volume_or_ATR')
-    age = time.time() * 1000 - (last["t"] + 900_000)
-    if not 0 <= age <= DELIVERY_WINDOW * 1000:
-        return reject('stale_candle')
-
-    breakout = breaks_structure(rows15, side)
-    strong_close = (
-        last["c"] > last["o"] and last["c"] > ema9_15[-1] and
-        last["c"] - last["o"] >= average_range * .20
-        if side == "LONG" else
-        last["c"] < last["o"] and last["c"] < ema9_15[-1] and
-        last["o"] - last["c"] >= average_range * .20
-    )
-    if not breakout:
-        return reject('structure_break')
-    if not strong_close:
-        return reject('strong_close')
-
-    if retest_level(rows15,side,ema21_15) is None:
-        return reject("no_held_retest")
+    if not (math.isfinite(average_range) and average_range > 0 and math.isfinite(vr) and vr >= MIN_VOLUME_RATIO):
+        return reject("volume_or_ATR")
+    age = time.time()*1000 - last["t"] - 900_000
+    if not 0 <= age < DELIVERY_WINDOW * 1000:
+        return reject("stale_candle")
+    body = direction*(last["c"]-last["o"])
+    if body <= 0 or direction*(last["c"]-ema9_15[-1]) <= 0:
+        return reject("directional_close")
     if not complete_frames(rows15,rows1h,rows4h,time.time()*1000):
         return reject("unclosed_or_gapped_history")
     entry = last["c"]
@@ -549,12 +547,20 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     if stop is None:
         return reject("stop_outside_limit" if structure_ok(rows1h,side) else "hourly_structure")
     risk = abs(entry - stop)
-    direction = 1 if side == "LONG" else -1
     if not clear_path(rows1h,side,entry,entry+direction*2*risk):
         return reject("opposing_daily_extreme")
-    # Same two strength bonuses as the browser, after mandatory confirmation.
+    # Five mandatory setup points plus independent strength confirmations.
+    quality = (5 + 2*int(direction*(entry-anchored_vwap)>0)
+               + int(direction*(entry-(orh if long_aligned else orl))>0)
+               + int(body >= .2*average_range) + int(vr >= 2))
+    if quality < 8:
+        return reject("quality")
+
     return {
-        "quality": 8+int(vr>=2)+int(abs(last["c"]-last["o"])>=average_range),
+        "quality": quality,
+        "confirmed_at": last["t"]+900000,
+        "expires_at": last["t"]+900000+1000*DELIVERY_WINDOW,
+        "status": "Active",
         "side": side,
         "candle": last["t"],
         "entry": entry,
@@ -613,14 +619,9 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
             if not volume_ratio(rows15) >= MIN_VOLUME_RATIO:
                 if diagnostics is not None: diagnostics['volume_prefilter'] += 1
                 return market, None
-            if not (breaks_structure(rows15, "LONG") or breaks_structure(rows15, "SHORT")):
+            if not any(sequence(rows15, side)[1] for side in ("LONG","SHORT")):
                 if diagnostics is not None:
-                    diagnostics['structure_prefilter'] += 1
-                return market, None
-            closes = [row['c'] for row in rows15]
-            if not any(recent_crosses(ema(closes, 9), ema(closes, 21))):
-                if diagnostics is not None:
-                    diagnostics['EMA_cross'] += 1
+                    diagnostics["sequence_prefilter"] += 1
                 return market, None
             rows1h, rows4h = await asyncio.gather(
                 candles(session, market.coin, "1h", 17),
@@ -641,7 +642,7 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
                 digest = hashlib.sha256()
                 for row in rows15:
                     digest.update(struct.pack(">6d", *(row[k] for k in ("t","o","h","l","c","v"))))
-                signal.update(size_decimals=market.size_decimals, first=rows15[0]["t"], anchor=anchor,
+                signal.update(market=market.coin, size_decimals=market.size_decimals, first=rows15[0]["t"], anchor=anchor,
                               history_hash=digest.hexdigest(),
                               chart_id=hashlib.sha256(f"{market.coin}/{signal['candle']}/{signal['side']}".encode()).hexdigest()[:32])
             return market, signal
@@ -671,7 +672,7 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
     body = (
         f"ENTRY {fmt(signal['entry'], market.size_decimals)} | SL {fmt(signal['stop'], market.size_decimals)} | "
         f"TP1 {fmt(signal['tp1'], market.size_decimals)} | TP2 {fmt(signal['tp2'], market.size_decimals)} | "
-        f"TP3 {fmt(signal['tp3'], market.size_decimals)} | VOL {signal['volume']:.2f}×"
+        f"TP3 {fmt(signal['tp3'], market.size_decimals)} | {signal['quality']}/10 | VOL {signal['volume']:.2f}×"
     )
     if "candle" in signal:
         body += " | " + datetime.fromtimestamp(signal["candle"]/1000+900, timezone.utc).strftime("%m-%d %H:%M UTC")
@@ -738,7 +739,7 @@ def record_acceptance(key, market, signal):
             event_key TEXT PRIMARY KEY, accepted_at INTEGER, symbol TEXT, signal TEXT)""")
         db.execute("INSERT OR IGNORE INTO accepted VALUES(?,?,?,?)",
                    (key, int(time.time()), market.coin, json.dumps(signal,allow_nan=False)))
-        db.execute("DELETE FROM accepted WHERE accepted_at < ?", (int(time.time())-365*86400,))
+
 
 
 def save_state(state: dict) -> None:
@@ -750,7 +751,7 @@ def save_state(state: dict) -> None:
 async def untouched_since_confirmation(session, market, signal):
     start = int(signal["candle"]) + 900_000
     now = int(time.time() * 1000)
-    if not 0 <= now - start <= MAX_SIGNAL_AGE * 1000:
+    if not 0 <= now - start < DELIVERY_WINDOW * 1000:
         return False
     raw = await post(session, {"type": "candleSnapshot", "req": {
         "coin": market.coin, "interval": "1m", "startTime": start, "endTime": now,
@@ -772,7 +773,7 @@ async def untouched_since_confirmation(session, market, signal):
             return False
         seen.add(stamp)
     received = int(time.time() * 1000)
-    return (0 <= received - start <= MAX_SIGNAL_AGE * 1000
+    return (0 <= received - start < DELIVERY_WINDOW * 1000
             and received // 60_000 == now // 60_000
             and all(t in seen for t in range(start, received + 1, 60_000)))
 
@@ -791,7 +792,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
         notional = float(context.get("dayNtlVlm") or 0)
         age = time.time() * 1000 - (signal["candle"] + 900_000)
         eligible = (
-            0 <= age <= DELIVERY_WINDOW * 1000
+            0 <= age < DELIVERY_WINDOW * 1000
             and math.isfinite(current) and current > 0
             and math.isfinite(notional) and notional >= MIN_24H_NOTIONAL
             and 100000 <= float(context.get("openInterest") or 0)*current < math.inf
@@ -803,7 +804,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
                  else signal["tp1"] < current < signal["stop"])
         )
         return (eligible and await untouched_since_confirmation(session, market, signal)
-                and 0 <= time.time() - signal["candle"] / 1000 - 900 <= DELIVERY_WINDOW)
+                and 0 <= time.time() - signal["candle"] / 1000 - 900 < DELIVERY_WINDOW)
     except Exception as error:
         print(f"Pre-send validation unavailable market={market.coin} error={type(error).__name__}", flush=True)
         return False
@@ -822,14 +823,14 @@ def has_current_history(market, interval, days):
 _warm_cursor = 0
 
 
-async def warm_trend_history(session, markets):
+async def warm_trend_history(session, markets, remaining=20):
     global _warm_cursor
     # Use spare time between confirmation candles; never hold up the next scan.
     quarter_age = int(time.time()) % 900
     # Reserve the rolling REST budget for the upcoming confirmation candle.
     if RUN_ONCE or quarter_age < 60 or quarter_age >= 840:
         return
-    budget = min(20, 55 - time.time() % 60)
+    budget = min(remaining, 20, 55 - time.time() % 60)
     if budget < 3:
         return
     offset = _warm_cursor % max(len(markets), 1)
@@ -845,6 +846,7 @@ async def warm_trend_history(session, markets):
         return
 
 
+_pending = {}
 _scan_offset=0
 SCAN_BUDGET=50
 
@@ -856,7 +858,7 @@ async def run_cycle() -> None:
     async with aiohttp.ClientSession(connector=connector, trust_env=True) as session:
         markets = await discover_markets(session)
         print(f"Discovered {len(markets)} active markets; ANT={[m.coin for m in markets if m.coin.split(':')[-1].upper() == 'ANT']}", flush=True)
-        markets = [m for m in markets if math.isfinite(m.notional) and m.notional >= MIN_24H_NOTIONAL]
+        markets = [m for m in markets if math.isfinite(m.notional) and m.notional >= MIN_24H_NOTIONAL and m.open_interest >= 100000]
         _stream_markets.clear()
         _stream_markets.update(market.coin for market in markets)
         print(f"Scanning {len(markets)} liquid perpetual markets", flush=True)
@@ -879,6 +881,26 @@ async def run_cycle() -> None:
                 deferred += 1
                 diagnostics['deferred_deadline'] += 1
                 return
+            # Carry a verified setup across the next quarter only for 30m validity.
+            # Require current closed history and reject any intervening invalidation.
+            if DELIVERY_WINDOW > 900:
+                now = int(time.time()*1000)
+                if signal:
+                    _pending[market.coin] = signal
+                elif market.coin in _pending:
+                    prior = _pending[market.coin]
+                    if now >= prior["expires_at"]:
+                        del _pending[market.coin]
+                    elif has_current_history(market, "15m", 13):
+                        bars = _history_cache[(market.coin, "15m", 13)]
+                        if bars[-1]["t"] == prior["confirmed_at"] and len(bars) >= 110:
+                            d = 1 if prior["side"] == "LONG" else -1
+                            prices = [r["c"] for r in bars]
+                            if (d*(ema(prices,9)[-1]-ema(prices,21)[-1]) > 0
+                                    and abs(prices[-1]-prior["entry"]) <= prior["max_drift"]):
+                                signal = prior
+                            else:
+                                del _pending[market.coin]
             if not signal:
                 return
             key = f"{market.coin}:{signal['side']}:{signal['candle']}"
@@ -890,17 +912,18 @@ async def run_cycle() -> None:
                 print(f"Alert attempt market={market.coin} candle_close_to_attempt_s={time.time() - signal['candle'] / 1000 - 900:.3f}", flush=True)
                 if not await send_push(session, market, signal):
                     return
+                _pending.pop(market.coin, None)
                 sent += 1
                 state[key] = int(time.time())
                 if DRY_RUN:
                     _dry_seen.clear()
                     _dry_seen.update(state)
                 else:
-                    save_state(state)
                     try:
                         record_acceptance(key,market,signal)
                     except (sqlite3.Error,ValueError,TypeError) as error:
                         print(f"History persistence failed: {type(error).__name__}",flush=True)
+                    save_state(state)
                     print(f"Accepted market={market.coin} latency_s={time.time() - signal['candle'] / 1000 - 900:.1f}", flush=True)
             except Exception as error:
                 print(f"Alert delivery failed market={market.coin} error={type(error).__name__}", flush=True)
@@ -924,13 +947,13 @@ async def run_cycle() -> None:
         print(f"Scan gate breakdown (first failed gate): {json.dumps(dict(diagnostics), sort_keys=True)}", flush=True)
         print(f"Confirmed fresh signal candidates: {candidates} {'dry_run_matches' if DRY_RUN else 'accepted'}={sent}", flush=True)
         if _history_cache:
-            await warm_trend_history(session, markets)
+            await warm_trend_history(session, markets, cycle_start+55-time.monotonic())
 
 
 async def scan_loop() -> None:
     while True:
         started = time.time()
-        next_minute = (int(started) // 60 + 1) * 60
+        next_minute = time.monotonic() + 60
         print(f"Scan started unix_s={started:.3f}", flush=True)
         try:
             await run_cycle()
@@ -940,7 +963,7 @@ async def scan_loop() -> None:
                 raise
         if RUN_ONCE:
             return
-        await asyncio.sleep(max(0, next_minute - time.time()))
+        await asyncio.sleep(max(0, next_minute - time.monotonic()))
 
 
 async def resolve_phone():

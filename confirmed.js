@@ -121,7 +121,13 @@ async function prepareSharing(signal){
 async function openSignal(){
   const id=new URLSearchParams(location.search).get("signal");requireValue(/^[a-f0-9]{32}$/.test(id||""));
   const key=new URL("signal-cache/"+id,location.href);
-  const cache=await caches.open("prime-confirmed-v1"), receipt=await cache.match(key.href);
+  const cache=await caches.open("prime-confirmed-v1");
+  let receipt=await cache.match(key.href);
+  if(!receipt){
+    const response=await fetch("api/receipt/"+id,{cache:"no-store"});
+    if(response.ok)receipt=response;
+    else if(response.status===401)throw Error("Sign in to the signal ledger and reopen this alert.");
+  }
   if(!receipt)throw Error("This device has no saved push for this signal.");
   const s=await receipt.json();
   for(const k of ["first","candle","anchor","entry","stop","tp1","tp2","tp3","orh","orl","anchored_vwap","size_decimals"])if(typeof s[k]==="string"&&/^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(s[k]))s[k]=Number(s[k]);
@@ -156,7 +162,13 @@ async function openSignal(){
   }}
   try{
   byId("market").textContent=s.market+"  /  15m";byId("side").textContent="CONFIRMED "+s.side;byId("side").className=s.side.toLowerCase();
-  byId("time").textContent=new Date(s.candle+period).toISOString().replace("T"," ").slice(0,16)+" UTC";
+  const stamp=new Date(s.candle+period).toISOString().replace("T"," ").slice(0,16)+" UTC";
+  function updateStatus(){
+    const state=Date.now()>=Number(s.expires_at||s.candle+period+60000)?"Expired":s.status;
+    byId("time").textContent=[stamp,s.quality&&s.quality+"/10",state].filter(Boolean).join(" · ");
+  }
+  updateStatus();
+  if(s.expires_at>Date.now())setTimeout(updateStatus,s.expires_at-Date.now()+10);
   for(const [name,color] of [["EMA9",colors.blue],["EMA21",colors.orange],["AVWAP",colors.purple],["ORH / ORL",colors.muted]]){
     const label=document.createElement("span");label.textContent=name;label.style.color=color;byId("legend").append(label);
   }
