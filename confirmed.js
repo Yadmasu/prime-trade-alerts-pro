@@ -121,12 +121,12 @@ async function prepareSharing(signal){
 async function openSignal(){
   const id=new URLSearchParams(location.search).get("signal");requireValue(/^[a-f0-9]{32}$/.test(id||""));
   const key=new URL("signal-cache/"+id,location.href);
-  const cache=await caches.open("prime-confirmed-v1").catch(()=>null);
+  const cache=await globalThis.caches?.open("prime-confirmed-v1").catch(()=>null);
   let receipt=await cache?.match(key.href);
   if(!receipt){
     const response=await fetch("api/receipt/"+id,{cache:"no-store"});
     if(response.ok)receipt=response;
-    else if(response.status===401)throw Error("Sign in to the signal ledger and reopen this alert.");
+    else if(response.status===401)throw Error("Sign in to open this alert.");
   }
   if(!receipt)throw Error("This device has no saved push for this signal.");
   const s=await receipt.json();
@@ -199,7 +199,8 @@ function retryChart(){
   button.onclick=()=>location.reload();
   byId("status").append(button);
   const login=document.createElement("a");
-  login.href="account.html#notifications";
+  const id=new URLSearchParams(location.search).get("signal");
+  login.href="account.html#notifications"+(/^[a-f0-9]{32}$/.test(id||"")?"="+id:"");
   login.textContent=" Sign in to notification history";
   byId("status").append(login);
 }

@@ -619,21 +619,21 @@ async def market_slot(semaphore, market):
 
 
 async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semaphore, market: Market, diagnostics=None):
-    async with market_slot(semaphore,market):
-        try:
+    try:
+        async with market_slot(semaphore, market):
             rows15 = await candles(session, market.coin, "15m", 13)
-            # These existing requirements depend only on the closed 15m bars.
-            # Avoid two history requests when this market already fails them.
-            if len(rows15) < 110:
-                if diagnostics is not None: diagnostics['insufficient_15m_history'] += 1
-                return market, None
-            now_ms = int(time.time() * 1000)
-            close_ms = now_ms // 900_000 * 900_000
-            if rows15[-1]["t"] < close_ms - 900_000 and now_ms-close_ms < 45000:
-                # Allow for the venue publishing the just-closed bar late. Never synthesize it.
-                await asyncio.sleep(1)
+        if len(rows15) < 110:
+            if diagnostics is not None: diagnostics['insufficient_15m_history'] += 1
+            return market, None
+        now_ms = int(time.time() * 1000)
+        close_ms = now_ms // 900_000 * 900_000
+        if rows15[-1]["t"] < close_ms - 900_000 and now_ms-close_ms < 45000:
+            # Release the REST slot during publication lag so other markets can run.
+            await asyncio.sleep(1)
+            async with market_slot(semaphore, market):
                 rows15 = await candles(session, market.coin, "15m", 13)
-                now_ms = int(time.time()*1000)
+            now_ms = int(time.time()*1000)
+        async with market_slot(semaphore, market):
             if len(rows15)<110 or rows15[-1]["t"] != close_ms - 900_000:
                 print(f"Missing closed 15m candle market={market.coin}", flush=True)
                 if diagnostics is not None: diagnostics["stale_15m"] += 1
@@ -671,10 +671,10 @@ async def scan_market(session: aiohttp.ClientSession, semaphore: asyncio.Semapho
                               history_hash=digest.hexdigest(),
                               chart_id=hashlib.sha256(f"{market.coin}/{signal['candle']}/{signal['side']}".encode()).hexdigest()[:32])
             return market, signal
-        except Exception as error:
-            if diagnostics is not None: diagnostics['market_data_error'] += 1
-            print(f"Market scan failed market={market.coin} error={type(error).__name__}", flush=True)
-            return market, None
+    except Exception as error:
+        if diagnostics is not None: diagnostics['market_data_error'] += 1
+        print(f"Market scan failed market={market.coin} error={type(error).__name__}", flush=True)
+        return market, None
 
 
 def fmt(value: float, size_decimals:int) -> str:
@@ -907,7 +907,7 @@ async def warm_trend_history(session, markets, remaining=20):
 
 _pending = {}
 _scan_offset=0
-SCAN_BUDGET=50
+SCAN_BUDGET=55
 
 async def run_cycle() -> None:
     global _scan_offset

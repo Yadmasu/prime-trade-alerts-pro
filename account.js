@@ -49,6 +49,8 @@ async function show(){
   if(n!==version)return;
   reset();el('forgot').hidden=true;el('login').hidden=true;el('panel').hidden=false;
   el('access').textContent=d.access.expires?'Preview ends '+new Date(d.access.expires*1000).toLocaleString():'Invitation access · No recurring charges';
+  const receipt=/^#notifications=([a-f0-9]{32})$/.exec(location.hash);
+  if(receipt){location.replace("confirmed.html?signal="+receipt[1]);return;}
   if(location.hash==='#notifications')el('notifications').open=true;
   const s=d.scans[0],p=d.performance;
   el('health').textContent=s?(Date.now()/1000-s.at>180?'STALE · ':'')+(s.dry?'DRY RUN':'Scanner')+' · '+s.markets+' eligible · '+(s.deferred??'unknown')+' deferred · '+new Date(s.at*1000).toLocaleString():'No scanner evidence';

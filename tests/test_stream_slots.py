@@ -29,3 +29,18 @@ def test_stream_lookback_does_not_shrink_with_arrival_delay():
         for i in (1248,1249):
             s.ingest_candle(dict(row,t=i*step),pending,{'fixture'},i*step+1711)
     assert len(cache[key])==1248 and cache[key][0]['t']==step
+
+def test_delayed_close_does_not_block_other_markets():
+    async def run():
+        sem=asyncio.Semaphore(1)
+        m=s.Market('fixture',2e6,100)
+        async def delayed(_):
+            assert not sem.locked()
+        old=[dict(t=0)]*110
+        from collections import Counter
+        gates=Counter()
+        with patch.object(s,'candles',side_effect=[old,old]),patch.object(s.time,'time',return_value=1801),patch.object(s.asyncio,'sleep',delayed):
+            assert await s.scan_market(None,sem,m,gates)==(m,None)
+            assert gates=={'stale_15m':1}
+            assert not sem.locked()
+    asyncio.run(run())

@@ -190,7 +190,7 @@ def install(app,path,origin):
     app.router.add_get('/api/notifications',session)
 
     async def legacy_link(req):
-        ident=req.query.get("id","")
+        ident=req.query.get("id") or req.query.get("signal","")
         if not ident:
             raise web.HTTPFound('/account.html#notifications')
         if not re.fullmatch('[a-f0-9]{32}',ident):

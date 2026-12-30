@@ -29,6 +29,9 @@ class NotificationTests(IsolatedAsyncioTestCase):
                 app=history.application(path,'')
                 portal.install(app,path,origin)
                 async with TestClient(TestServer(app)) as c:
+                    alt=await c.get('/notification.html?signal='+key,allow_redirects=False)
+                    self.assertEqual(alt.headers['Location'],'/confirmed.html?signal='+key)
+                    self.assertEqual((await c.get('/notification.html?signal=bad')).status,400)
                     link='/notification.html?id='+key
                     self.assertEqual((await c.get(link,allow_redirects=False)).headers['Location'],
                                      '/confirmed.html?signal='+key)
