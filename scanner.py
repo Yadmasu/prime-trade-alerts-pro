@@ -102,6 +102,7 @@ async def extend_cooldown(seconds):
     await asyncio.to_thread(reserve_budget, 0, seconds)
 MIN_VOLUME_RATIO = max(1.0, float(os.getenv("MIN_VOLUME_RATIO", "1.5")))
 MIN_24H_NOTIONAL = max(1000000, float(os.getenv("MIN_24H_NOTIONAL", "1000000")))
+SCAN_INTERVAL = 60
 MAX_SIGNAL_AGE = int(os.getenv("MAX_SIGNAL_AGE_SECONDS", "900"))
 DELIVERY_WINDOW = MAX_SIGNAL_AGE if MAX_SIGNAL_AGE in (300, 900, 1800) else 900
 BTC_EXCLUDED = os.getenv("BTC_EXCLUDED", "false").lower() == "true"
@@ -934,6 +935,7 @@ async def run_cycle() -> None:
         state = {key: value for key, value in state.items() if now - int(value) < 14 * 86_400}
         seen = set()
         candidates = sent = deferred = 0
+        active = {}
         deadline=cycle_start+SCAN_BUDGET
 
         async def scan_and_dispatch(market):
@@ -975,9 +977,19 @@ async def run_cycle() -> None:
             if not signal:
                 return
             key = f"{market.coin}:{signal['side']}:{signal['candle']}"
-            if key in state or key in seen:
+            if key in seen:
                 return
             seen.add(key)
+            if key in state:
+                # Never resend. Recheck a previously accepted entry before displaying it.
+                if not DRY_RUN and valid_levels(signal):
+                    try:
+                        async with asyncio.timeout(max(0,deadline-time.monotonic())):
+                            if await verify_fresh_signal(session,market,signal):
+                                active[key]=dict(signal,verified_ms=int(time.time()*1000))
+                    except TimeoutError:
+                        diagnostics["quote_timeout"] += 1
+                return
             candidates += 1
             try:
                 print(f"Alert attempt market={market.coin} candle_close_to_attempt_s={time.time() - signal['candle'] / 1000 - 900:.3f}", flush=True)
@@ -985,6 +997,8 @@ async def run_cycle() -> None:
                     return
                 _pending.pop(market.coin, None)
                 sent += 1
+                if not DRY_RUN and valid_levels(signal):
+                    active[key]=dict(signal,verified_ms=int(time.time()*1000))
                 state[key] = int(time.time())
                 if DRY_RUN:
                     _dry_seen.clear()
@@ -1010,7 +1024,8 @@ async def run_cycle() -> None:
         elapsed = time.monotonic()-cycle_start
         report = dict(at_ms=int(time.time()*1000),duration_s=round(elapsed,3),
                       directory_errors=list(_directory_errors),eligible=len(markets),
-                      deferred=deferred,dry=DRY_RUN,markets=inventory)
+                      deferred=deferred,dry=DRY_RUN,markets=inventory,
+                      window_s=DELIVERY_WINDOW,signals=list(active.values()))
         try:
             path = STATE_FILE.with_name("scan-coverage.json")
             temp = path.with_suffix(".tmp")
@@ -1035,7 +1050,7 @@ async def run_cycle() -> None:
 async def scan_loop() -> None:
     while True:
         started = time.time()
-        next_minute = time.monotonic() + 60
+        next_minute = time.monotonic() + SCAN_INTERVAL
         print(f"Scan started unix_s={started:.3f}", flush=True)
         try:
             await run_cycle()

@@ -1157,6 +1157,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
   </div>
 
   <div class="mover-tabs" id="moverTabs">
+    <button data-mover="confirmed">Confirmed Signals</button>
     <button data-mover="all" class="active">Most Active</button>
     <button data-mover="gainers">Gainers</button>
     <button data-mover="early">Early Setup Zone</button>
@@ -1481,6 +1482,19 @@ const API='https://api.hyperliquid.xyz/info';
 const $=id=>document.getElementById(id);
 
 const MIN=60000;
+let entryWindowMs=15*MIN, clockOffset=0;
+const marketNow=()=>Date.now()+clockOffset;
+async function syncClock(){
+  const start=Date.now();
+  try{
+    const response=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(3500)});
+    if(!response.ok)return;
+    const data=await response.json(),end=Date.now();
+    if([300,900,1800].includes(data.window_s))entryWindowMs=data.window_s*1000;
+    if(Number.isSafeInteger(data.now)&&end-start<3000)
+      clockOffset=data.now-Math.round((start+end)/2);
+  }catch{/* Static hosting uses the device clock and the 15-minute default. */}
+}
 const HOUR=3600000;
 const DAY=86400000;
 
@@ -1537,10 +1551,11 @@ let lastSnapshot=null;
 function expireEntry(){
   const snap=lastSnapshot;
   if(!snap?.confirmed?.checks?.fresh)return;
-  const age=Date.now()-snap.confirmed.time;
-  if(age>=0&&age<900000)return;
-  snap.confirmed={...snap.confirmed,confirmed:false,reason:'Expired · Waiting for the latest closed candle.',preview:null,
-    checks:{...snap.confirmed.checks,fresh:false}};
+  const age=marketNow()-snap.confirmed.time;
+  const fresh=age>=0&&age<15*MIN;
+  if(fresh&&(!snap.confirmed.confirmed||age<entryWindowMs))return;
+  snap.confirmed={...snap.confirmed,confirmed:false,reason:fresh?'Expired · Entry window closed.':'Waiting for the latest closed candle.',
+    preview:fresh?snap.confirmed.preview:null,checks:{...snap.confirmed.checks,fresh}};
   renderConfirmed(snap.confirmed,snap.id);
   renderSignalQuality(snap.confirmed,marketInfo.get(snap.id),false);
   $('localNote').textContent=PrimeLab.note($('primeAiLanguage').value,snap);
@@ -1889,6 +1904,54 @@ function inCategory({id}){
  return ({commodities:['GOLD','SILVER','CL'],index:['SP500','XYZ100'],equity:['TSLA','NVDA']})[k].includes(asset);
 }
 $('category').onchange=()=>renderCryptoMarket();
+let feedRefresh,feedRevision=0;
+async function renderConfirmedFeed(query,revision){
+  const list=$('cryptoMarketList'),status=$('marketListStatus');
+  const current=()=>revision===feedRevision&&moverFilter==='confirmed';
+  list.replaceChildren();
+  status.textContent='Checking confirmed entries…';
+  let delay=15000;
+  try{
+    const started=performance.now();
+    const response=await fetch('/api/coverage',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+    if(!current())return;
+    if(response.status===401){
+      status.innerHTML='<a href="account.html">Sign in for confirmed signals</a>';
+      return;
+    }
+    if(!response.ok)throw Error();
+    const data=await response.json();
+    if(!current())return;
+    const now=data.now+performance.now()-started;
+    if(data.stale||!Number.isFinite(now)||now-data.at_ms>=120000)throw Error();
+    const active=data.dry===false&&data.confirmed>0?data.signals.filter(s=>
+      s.status==='Active'&&s.confirmed_at===s.candle+900000&&s.confirmed_at<=now&&now<s.expires_at&&
+      s.verified_ms<=now&&now-s.verified_ms<60000&&s.quality>=8&&s.quality<=10&&
+      ['LONG','SHORT'].includes(s.side)&&marketInfo.has(s.market)):[];
+    const matching=active.filter(s=>s.market.toUpperCase().includes(query)&&inCategory({id:s.market}));
+    const partial=data.incomplete_sources.length||data.deferred||Object.keys(data.unavailable).length;
+    status.textContent=(data.dry?'DRY RUN · ':'')+(partial?'Partial · ':'')+
+      data.discovered+' discovered · '+Object.keys(data.excluded).length+' excluded · '+
+      data.evaluated+'/'+data.eligible+' eligible evaluated · '+data.deferred+' deferred · '+
+      Object.keys(data.unavailable).length+' unavailable · '+active.length+' confirmed';
+    if(!matching.length)list.textContent=active.length?'No confirmed signals match this filter.':'No active confirmed signals.';
+    for(const s of matching){
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=s.market+' · '+s.side+' · '+s.quality+'/10 · Entry '+fmt(s.entry)+' · '+ny(s.confirmed_at);
+      button.onclick=()=>{location.href='confirmed.html?signal='+encodeURIComponent(s.chart_id);};
+      list.append(button);
+    }
+    for(const s of active)delay=Math.min(delay,s.expires_at-now,s.verified_ms+60000-now);
+  }catch{
+    if(current())status.textContent='Confirmed feed unavailable. No entries verified.';
+  }finally{
+    if(current()&&!document.hidden)feedRefresh=setTimeout(renderCryptoMarket,Math.max(1,delay));
+  }
+}
+document.addEventListener('visibilitychange',()=>{
+  if(moverFilter==='confirmed')renderCryptoMarket();
+});
 function renderCryptoMarket(){
   const query=$('cryptoSearch').value.toUpperCase().trim();
   $('crossControls').classList.toggle('hidden',moverFilter!=='cross');
@@ -1906,6 +1969,14 @@ function renderCryptoMarket(){
   $('fallingCount').textContent=falling;
   $('marketNotional').textContent='$'+compact(total);
 
+  clearTimeout(feedRefresh);
+  ++feedRevision;
+  if(moverFilter==='confirmed'){
+    $('cryptoDetail').replaceChildren();
+    $('cryptoDetail').classList.add('hidden');
+    renderConfirmedFeed(query,feedRevision);
+    return;
+  }
   if(['early','cross'].includes(moverFilter)){renderCrossList(query);return;}
 
   let rows=marketRows.filter(inCategory).filter(item=>
@@ -1982,6 +2053,7 @@ function renderCryptoMarket(){
 }
 
 function showCryptoDetail(id){
+  if(moverFilter==='confirmed')return;
   const info=marketInfo.get(id);
 
   if(!info||info.kind!=='perp')return;
@@ -2613,7 +2685,7 @@ async function candles(
   days
 ){
 
-  const now = Date.now();
+  const now = marketNow();
 
   const raw = await api({
 
@@ -2982,7 +3054,7 @@ function openingRangeAndVwap(candles15){
     vwap:session.reduce((a,c)=>a+((c.h+c.l+c.c)/3)*c.v,0)/volume};
 }
 
-function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now()){
+function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),validityMs=900000){
   if(candles15?.length<110||!candles1h||candles1h.length<95||!candles4h||candles4h.length<95)
     return {confirmed:false,reason:'Insufficient completed 15m/1H/4H candles',checks:{}};
   const end=candles15.at(-1).t+900000;
@@ -3031,11 +3103,12 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now()){
     breakout:directional&&breakout,
     candle:directional&&a>0&&d*(entry-last.o)>0&&d*(entry-fast.at(-1))>0,
     risk:directional&&Number.isFinite(riskPct)&&riskPct>=.015-1e-10&&riskPct<=.03+1e-10,
-    fresh:age>=0&&age<900000
+    fresh:end===Math.floor(clock/900000)*900000
   };
   const quality=[checks.trend,checks.cross,checks.breakout,checks.retest,checks.volume,
     checks.vwap,checks.vwap,checks.opening,d*(entry-last.o)>=.2*a,vr>=2].filter(Boolean).length;
   const failed=Object.keys(checks).filter(k=>!['vwap','opening'].includes(k)&&!checks[k]);
+  if(checks.fresh&&age>=validityMs)failed.push('entry expired');
   if(!opening)failed.push('session data');
   if(quality<8)failed.push('quality below 8');
   const preview=directional&&checks.fresh&&Math.min(entry,stop,entry+d*4*risk)>0?{side,vr,entry,stop,tp1:entry+d*2*risk,tp2:entry+d*3*risk,tp3:entry+d*4*risk}:null;
@@ -3227,7 +3300,7 @@ function renderConfirmed(
       risk:'Stop-loss risk',
       volume:'Volume ≥ 1.5×',
       fresh:'Fresh completed 15m candle',
-      pullback:'EMA9/21 cross + VWAP + OR',
+      cross:'EMA9/21 alignment at breakout',
       breakout:'6-bar structure break',retest:'Held level retest',clearance:'24h high or low before TP1',
       candle:'Directional candle close'
     };
@@ -3261,6 +3334,7 @@ function renderConfirmed(
         No estimated entry is presented as executable.
       </p>
 
+      ${signal.time?'<p class="mini">15m closed · '+esc(ny(signal.time))+' · Entry window '+entryWindowMs/MIN+' min</p>':''}
       ${signal.preview?'<b>Potential '+esc(id)+' '+signal.preview.side+' · WAIT · No entry</b>':''}
       ${levelGrid(signal.preview||{})}
 
@@ -3311,15 +3385,15 @@ function renderConfirmed(
 async function liveBook(coin){
   const book=await api({type:'l2Book',coin});
   const bid=Number(book.levels?.[0]?.[0]?.px),ask=Number(book.levels?.[1]?.[0]?.px);
-  const age=Date.now()-Number(book.time);
+  const age=marketNow()-Number(book.time);
   if(book.coin!==coin||!(age>=0&&age<=15000&&bid>0&&ask>bid&&Number.isFinite(ask)))return null;
-  return {bid,ask};
+  return {bid,ask,time:book.time};
 }
 
 async function validatePrice(info, signal, candles15){
   if(info.kind !== 'perp' || !['LONG','SHORT'].includes(signal.side)) return false;
-  const start=Number(signal.candle)+900000, now=Date.now();
-  if(!Number.isFinite(start)||now<start||now-start>=900000||
+  const start=Number(signal.candle)+900000, now=marketNow();
+  if(!Number.isFinite(start)||now<start||now-start>=entryWindowMs||
      ![signal.entry,signal.stop,signal.tp1].every(Number.isFinite)) return false;
   // Match the scanner's fail-closed history gate, including the current minute.
   const raw=await api({type:'candleSnapshot',req:{coin:info.coin,interval:'1m',startTime:start,endTime:now}});
@@ -3328,6 +3402,7 @@ async function validatePrice(info, signal, candles15){
   for(const bar of raw){
     const t=Number(bar.t),low=Number(bar.l),high=Number(bar.h);
     if(t<start||t>now) continue;
+    if(bar.s!==info.coin||bar.i!=='1m'||t%60000||bar.T!==t+59999||seen.has(t))return false;
     if(!Number.isFinite(t)||!Number.isFinite(low)||!Number.isFinite(high)||!(0<low&&low<=high)) return false;
     if(signal.side==='LONG' ? high>=signal.tp1||low<=signal.stop : low<=signal.tp1||high>=signal.stop) return false;
     seen.add(t);
@@ -3345,11 +3420,11 @@ async function validatePrice(info, signal, candles15){
   const book=await liveBook(info.coin);
   if(!book||(book.ask-book.bid)/(book.ask+book.bid)>.0005)return false;
   const executable=signal.side==='LONG'?book.ask:book.bid;
-  const age=Date.now()-start;
+  const age=marketNow()-start;
   // If a minute rolled over while fetching the live quote, coverage is no longer complete.
-  if(Math.floor(Date.now()/60000)!==Math.floor(now/60000)) return false;
+  if(Math.floor(marketNow()/60000)!==Math.floor(now/60000)) return false;
   if(!Number.isFinite(current)||current<=0||!Number.isFinite(notional)||notional<MIN_24H_NOTIONAL||
-     !Number.isFinite(Number(context.openInterest)*current)||!(Number(context.openInterest)*current>=100000)||!Number.isFinite(averageRange)||averageRange<=0||age<0||age>=900000) return false;
+     !Number.isFinite(Number(context.openInterest)*current)||!(Number(context.openInterest)*current>=100000)||!Number.isFinite(averageRange)||averageRange<=0||age<0||age>=entryWindowMs) return false;
   const drift=Math.min(signal.entry*.005,averageRange*.35);
   const execRisk=Math.abs(executable-signal.stop)/executable;
   if(!(execRisk>=.015-1e-10&&execRisk<=.03+1e-10&&Math.abs(executable-signal.entry)<=drift&&
@@ -3471,7 +3546,7 @@ function drawCanvasChart(
     const duration = tfMs[timeframe];
     const lastClosed = candleData.filter(b => duration && b.t + duration <= Date.now()).at(-1);
     const fresh = lastClosed && Date.now() - lastClosed.t - duration <= duration * 2;
-    const valid = p && Number.isFinite(p.time) && Date.now() >= p.time && Date.now()-p.time < 900000 && fresh &&
+    const valid = p && Number.isFinite(p.time) && marketNow() >= p.time && marketNow()-p.time < entryWindowMs && fresh &&
       [p.entry,p.stop,p.tp1,p.tp2,p.tp3].every(v=>Number.isFinite(v)&&v>0);
     const long = valid && p.stop<p.entry && p.entry<p.tp1 && p.tp1<p.tp2 && p.tp2<p.tp3;
     const short = valid && p.stop>p.entry && p.entry>p.tp1 && p.tp1>p.tp2 && p.tp2>p.tp3;
@@ -4533,7 +4608,7 @@ async function analyze(){
 
     }
 
-    let confirmed = confirmEntry(candles15,analysis,candles1h,data.get('4h'));
+    let confirmed = confirmEntry(candles15,analysis,candles1h,data.get('4h'),marketNow(),entryWindowMs);
 
     let livePriceValid = null;
 
@@ -4573,7 +4648,7 @@ async function analyze(){
     }
 
     if(sequence !== analysisSeq)return;
-    if(!confirmed.confirmed && livePriceValid===null){
+    if(!confirmed.confirmed){
       // A current two-sided book does not authorize an entry during WAIT.
       livePriceValid=await liveBook(info.coin).then(book=>!!book).catch(()=>false);
     }
@@ -4716,7 +4791,7 @@ async function analyze(){
 
 function announceVerified(signal,id){
   if(!signal?.confirmed||document.hidden||id!==$('market').value||
-     Date.now()<signal.time||Date.now()-signal.time>=900000)return;
+     marketNow()<signal.time||marketNow()-signal.time>=entryWindowMs)return;
   try{
     const key =
       'yoyo-v41:'+
@@ -5207,7 +5282,7 @@ resetOutputs(
 syncButtons();
 renderHistory();
 
-loadMarkets()
+Promise.all([syncClock(),loadMarkets()])
 .then(()=>{
   const requested=new URLSearchParams(location.search).get('market');
 
@@ -5228,15 +5303,16 @@ loadMarkets()
     finally{syncing=false;}
   }
   setInterval(refreshDirectory,180000);
+  setInterval(syncClock,5*MIN);
   function nextClose(){
-    const due=Math.floor(Date.now()/900000)*900000+900000;
+    const due=Math.floor(marketNow()/900000)*900000+900000;
     alertTimer=setTimeout(async()=>{
       nextClose();
       if(document.hidden)return;
       await analyze();
-      if(Date.now()-due<35000&&lastSnapshot?.frames?.[0]?.at(-1)?.t!==due-900000)
-        setTimeout(()=>{if(!document.hidden&&Date.now()-due<55000)analyze();},10000);
-    },due+4000-Date.now());
+      if(marketNow()-due<35000&&lastSnapshot?.frames?.[0]?.at(-1)?.t!==due-900000)
+        setTimeout(()=>{if(!document.hidden&&marketNow()-due<55000)analyze();},10000);
+    },due+4000-marketNow());
   }
   nextClose();
   setInterval(async()=>{
@@ -5489,7 +5565,7 @@ setInterval(()=>{
   aiLang.addEventListener('change',translate);
   function refreshHealth(){
     const bars=lastSnapshot?.frames?.[0],end=bars?.at(-1)?.t+900000;
-    const fresh=Number.isFinite(end)&&end===Math.floor(Date.now()/900000)*900000;
+    const fresh=Number.isFinite(end)&&end===Math.floor(marketNow()/900000)*900000;
     const sub=window.YOYOOneSignal?.User?.PushSubscription;
     const push=sub?.optedIn&&sub?.id&&sub?.token?'Registered':'Unverified';
     element('labHealth').textContent=[navigator.onLine?'Network online':'Network offline',

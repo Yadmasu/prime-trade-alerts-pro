@@ -51,7 +51,7 @@ def entitlement(path,name,event_id,revision,action,expires=None):
         return True
 
 def install(app,path,origin):
-    import history,ledger
+    import history,ledger,scan_feed
     from urllib.parse import urlsplit
     u=urlsplit(origin)
     if u.scheme!='https' or not u.hostname or u.netloc!=(u.hostname+(f':{u.port}' if u.port else '')) or u.path or u.query or u.fragment:
@@ -92,7 +92,8 @@ def install(app,path,origin):
                         status="partial"
             except (OSError,KeyError,ValueError,TypeError):
                 pass
-        return web.json_response(dict(status=status,scan=scan,billing=False),headers={'Cache-Control':'no-store'})
+        return web.json_response(dict(status=status,scan=scan,billing=False,now=int(time.time()*1000),
+                                      window_s=int(os.getenv("MAX_SIGNAL_AGE_SECONDS","900"))),headers={'Cache-Control':'no-store'})
     app.router.add_get('/api/health',health)
     def digest(raw): return hashlib.sha256(raw.encode()).digest()
     async def session(req):
@@ -153,6 +154,13 @@ def install(app,path,origin):
             else:
                 if not db.execute("SELECT 1 FROM sessions JOIN members USING(name) WHERE id=? AND plan='preview'",(sid,)).fetchone():
                     raise web.HTTPUnauthorized()
+                if req.path=='/api/coverage':
+                    try:
+                        raw=await asyncio.to_thread(Path(path).with_name('scan-coverage.json').read_text)
+                        result=scan_feed.feed(json.loads(raw),int(time.time()*1000))
+                    except (ValueError,TypeError,KeyError,OSError):
+                        raise web.HTTPServiceUnavailable()
+                    return web.json_response(result,headers={'Cache-Control':'private, no-store'})
                 if req.path=='/api/notifications':
                     items=await notification_archive.lookup(path,before=req.query.get('before'))
                     return web.json_response(items,headers={"Cache-Control":"private, no-store"})
@@ -178,6 +186,7 @@ def install(app,path,origin):
     app.router.add_post('/api/logout',session)
     app.router.add_post('/api/password',session)
     app.router.add_get('/api/dashboard',session)
+    app.router.add_get('/api/coverage',session)
     app.router.add_get('/api/notifications',session)
 
     async def legacy_link(req):

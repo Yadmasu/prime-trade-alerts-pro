@@ -3,6 +3,7 @@ Read event list from compare_v6.py and raw <timestamp><market>.five snapshots.
 The four-hour exit deadline is fixed relative to the confirmation.
 """
 import json
+import argparse
 from pathlib import Path
 from collections import Counter
 from math import isfinite
@@ -13,6 +14,9 @@ def replay(sig, bars, window, delay):
     for i,b in enumerate(bars):
         if 5*i >= window:
             return 'expired'
+        # A 30-minute retry cannot chase a second candle that closed outside drift.
+        if i==3 and abs(bars[i-1]['c']-sig['entry'])>sig['max_drift']:
+            return 'missed'
         entry = b['o']
         risk = d*(entry-sig['stop'])
         if (i*5 >= delay and abs(entry-sig['entry']) <= sig['max_drift']
@@ -46,14 +50,23 @@ def load(symbol,t):
     return bars
 
 def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--expanded',action='store_true',help='Include unseen markets at the frozen 1.5x threshold')
+    args=parser.parse_args()
     end=json.loads(Path('results.json').read_text())['end']
+    events=json.loads(Path('events.json').read_text())
+    if args.expanded:
+        additional=json.loads(Path('additional.json').read_text())
+        if {e[0] for e in events} & {e[0] for e in additional}:
+            raise ValueError('overlapping samples')
+        events.extend(additional)
     busy=Counter()
-    for symbol,t,sig in sorted(json.loads(Path('events.json').read_text()),key=lambda x:x[1]):
+    for symbol,t,sig in sorted(events,key=lambda x:x[1]):
         if not end-12*86400000<=t<=end-14400000:
             continue
         bars=load(symbol,t)
         for delay in (0,5,15):
-            for volume in (1.,1.2,1.5):
+            for volume in ((1.5,) if args.expanded else (1.,1.2,1.5)):
                 if sig['volume']<volume:
                     continue
                 for window in (5,15,30):

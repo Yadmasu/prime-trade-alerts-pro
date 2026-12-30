@@ -26,6 +26,7 @@ def test_worker_access_and_reset(tmp_path):
             for url in ['/','/account.html','/account.js','/manifest.webmanifest','/confirmed.html','/OneSignalSDKWorker.js']:
                 assert (await c.get(url)).status==200
             assert (await c.get('/scanner.py')).status==404
+            assert (await c.get('/api/coverage')).status==401
             link='/api/receipt/'+'a'*32
             assert (await c.get(link)).status==401
             assert (await c.get('/api/dashboard')).status==401
@@ -35,6 +36,11 @@ def test_worker_access_and_reset(tmp_path):
             cookie=r.cookies['__Host-prime']
             assert cookie['secure'] and cookie['httponly'] and cookie['samesite']=='Strict'
             headers={'Cookie':'__Host-prime='+cookie.value}
+            (path.parent/'scan-coverage.json').write_text(json.dumps(dict(
+                markets={'VVV':dict(excluded=[],result='volume_prefilter')},
+                at_ms=int(history.time.time()*1000),directory_errors=[],duration_s=5,dry=True)))
+            page=await (await c.get('/api/coverage',headers=headers)).json()
+            assert page['evaluated']==1 and page['confirmed']==0 and page['signals']==[]
             assert (await (await c.get(link,headers=headers)).json())['market']=='BTC'
             r=await c.get('/api/dashboard',headers=headers)
             data=await r.json()
