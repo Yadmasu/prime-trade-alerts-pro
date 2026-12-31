@@ -1,4 +1,4 @@
-"""From a snapshot directory run PYTHONPATH=/checkout python /checkout/tools/hip3_holdout.py results.jsonl.
+"""From a snapshot directory run PYTHONPATH=/checkout python /checkout/tools/partial_holdout.py results.jsonl.
 Input is the unfiltered target_replay output. Supply SYMBOLfund.json and
 SYMBOLfund2.json fundingHistory pages starting 38 and 18 days before END.
 """
@@ -28,7 +28,7 @@ def replay(groups, weights):
         symbol = group['symbol']
         assert symbol not in seen and 'error' not in group
         seen.add(symbol)
-        if not group['trades']:
+        if not group['events']:
             continue
         rates = {}
         for suffix in ('fund.json','fund2.json'):
@@ -40,17 +40,14 @@ def replay(groups, weights):
         bars = replay_inputs(symbol,END,38)[0]
         events = {t:s for sym,t,s in group['events'] if sym==symbol}
         busy = 0
-        for trade in group['trades']:
-            if trade['filtered']:
+        for t,sig in sorted(events.items()):
+            if not START<t or t+16*STEP > (CUT if t<=CUT else END) or t<busy:
                 continue
-            t = trade['t']
-            sig = events[t]
-            assert sig['quality']>=8 and START<t and t+16*STEP <= (CUT if t<=CUT else END)
+            assert sig['quality']>=8
             i = (t-bars[0]['t'])//STEP
             assert bars[i]['t']==t
             fill = settle(sig,bars[i:i+16],rates)
-            assert fill and fill['exit_ms']==trade['exit_ms']
-            if t < busy:
+            if fill is None:
                 continue
             if weights != (1,0,0):
                 fill = settle_partial(sig,bars[i:i+16],rates,weights)
