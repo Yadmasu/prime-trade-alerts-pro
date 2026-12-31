@@ -11,5 +11,7 @@ def test_costs():
     bars[4].update(l=95,h=101)
     b=settle(dict(s,side='SHORT',stop=102,tp1=96),bars,{3600000:.001})
     assert b['funding_r']==-.05 and b['reason']=='TP1'
-    assert stats([a,b])['max_drawdown_r']==pytest.approx(1.149)
+    assert stats([a,b])['max_drawdown_r']==0  # same exit candle, net positive
+    later=dict(b,exit_ms=b['exit_ms']+900000)
+    assert stats([a,later])['max_drawdown_r']==pytest.approx(1.149)
     assert stats([])['net_r'] is None

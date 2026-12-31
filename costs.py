@@ -1,11 +1,11 @@
 """Per-unit OHLC simulation. No account position or trade fills inferred."""
 import math
 
-def settle(signal, bars, rates, fee_bps=5, slip_bps=5):
+def settle(signal, bars, rates, fee_bps=5, slip_bps=5, *, horizon=16):
     """Enter next open. Stop wins ties. Charge through exit bar opening.
     Use hourly candle open as notional proxy. Exclude funding exactly at entry.
     """
-    if len(bars)!=16 or any(not math.isfinite(v) or v<0 for v in (fee_bps,slip_bps)):
+    if horizon not in (16, 96) or len(bars)!=horizon or any(not math.isfinite(v) or v<0 for v in (fee_bps,slip_bps)):
         raise ValueError("window or cost")
     d={'LONG':1,'SHORT':-1}[signal['side']]
     entry=bars[0]['o']
@@ -40,8 +40,13 @@ def settle(signal, bars, rates, fee_bps=5, slip_bps=5):
 def stats(rows):
     if not rows:return {'closed':0,'win_rate':None,'max_drawdown_r':None,'net_r':None}
     net=peak=dd=0
-    for row in sorted(rows,key=lambda r:r['exit_ms']):
-        net+=row['net_r']
+    # Trades closed on the same candle have no observable ordering.
+    changes = {}
+    for row in rows:
+        t = row['exit_ms']
+        changes[t] = changes.get(t, 0) + row['net_r']
+    for t in sorted(changes):
+        net+=changes[t]
         peak=max(net,peak)
         dd=max(dd,peak-net)
     wins=sum(r['net_r']>0 for r in rows)
