@@ -16,7 +16,7 @@ async function notifications(before){
   for(const event of data.events){
    const link=document.createElement('a');
    link.href='notification.html?id='+encodeURIComponent(event.id);
-   link.textContent=[new Date(event.at*1000).toISOString(),event.signal.kind==='test'?'TEST ONLY':
+   link.textContent=[new Date(event.at*1000).toISOString(),event.signal.kind==='test'?(event.signal.title||'TEST ONLY'):
      event.signal.market+' '+event.signal.side,event.status].join(' · ');
    target.append(link,document.createElement('br'));
   }

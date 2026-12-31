@@ -1,9 +1,7 @@
-"""Send one labeled TEST to a uniquely matched, active Prime iPhone subscription."""
-import hashlib
+"""Check a uniquely matched, active Prime iPhone subscription."""
 import json
 import os
 import sys
-import uuid
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -40,18 +38,6 @@ def registered_phone(prefix, app_id, key):
         raise RuntimeError(f"Matched {matched_ids} of {seen} subscription IDs, {len(matches)} eligible iPhones")
     return matches[0]
 
-def test_phone(prefix, app_id, key, run_id):
-    matches=[registered_phone(prefix,app_id,key)]
-    notification = api("notifications", key, {
-        "app_id":app_id, "target_channel":"push","include_subscription_ids":matches,
-        "idempotency_key":str(uuid.UUID(bytes=hashlib.sha256(("prime-phone-check/"+run_id).encode()).digest()[:16],version=4)),
-        "headings":{"en":"PRIME TRADE ALERTS PRO · TEST"},
-        "contents":{"en":"iPhone push delivery test. Tap to open Prime."},
-        "url":"https://yadmasu.github.io/prime-trade-alerts-pro/"})
-    if not notification.get("id") or notification.get("recipients") == 0:
-        raise RuntimeError("OneSignal returned no deliverable notification")
-    print("OneSignal accepted targeted iPhone TEST", notification["id"], flush=True)
-
 if __name__ == "__main__":
-    test_phone(sys.argv[1], os.environ["ONESIGNAL_APP_ID"],os.getenv("ONESIGNAL_REST_API_KEY"),
-               os.environ["GITHUB_RUN_ID"])
+    registered_phone(sys.argv[1],os.environ["ONESIGNAL_APP_ID"],os.getenv("ONESIGNAL_REST_API_KEY"))
+    print("Registered target verified. Use the dry-run sender for archived tests.")

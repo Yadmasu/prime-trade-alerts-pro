@@ -1079,7 +1079,11 @@ async def resolve_phone():
 
 async def main() -> None:
     await resolve_phone()
-    await notification_archive.start_worker(STATE_FILE.with_name("prime-history.sqlite3"))
+    import push_control
+    archive_path=STATE_FILE.with_name("prime-history.sqlite3")
+    worker=await notification_archive.start_worker(archive_path,DRY_RUN,bool(IPHONE_SUBSCRIPTION_ID and REST_KEY))
+    if worker:
+        await push_control.controlled_test(archive_path,DRY_RUN,APP_ID,REST_KEY,IPHONE_SUBSCRIPTION_ID,APP_URL)
     await cloud_history.start(STATE_FILE.with_name("prime-history.sqlite3"))
     if RUN_ONCE:
         await scan_loop()

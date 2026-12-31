@@ -120,6 +120,34 @@ async function prepareSharing(signal){
 }
 async function openSignal(){
   const id=new URLSearchParams(location.search).get("signal");requireValue(/^[a-f0-9]{32}$/.test(id||""));
+  if(new URLSearchParams(location.search).get('test')==='1'){
+    const route='api/test-only/'+id;
+    const response=await fetch(route,{cache:'no-store'});
+    if(!response.ok)throw Error('Test receipt unavailable.');
+    const test=await response.json();
+    requireValue(test.kind==='test');
+    const status=byId('status');
+    status.textContent=test.title+' · TEST ONLY · No trade. ';
+    const button=document.createElement('button');
+    const history=document.createElement('a');
+    history.href='account.html#notifications';
+    history.textContent='Open Notification History';
+    function display(state){
+      button.disabled=state==='receipt confirmed';
+      button.textContent=button.disabled?'Receipt confirmed':'Confirm receipt';
+    }
+    display(test.status);
+    button.onclick=async()=>{
+      button.disabled=true;
+      try{
+        const saved=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        if(!saved.ok)throw Error();
+        display((await saved.json()).status);
+      }catch{button.disabled=false;button.textContent='Retry confirmation';}
+    };
+    status.append(button,document.createElement('br'),history);
+    return;
+  }
   const key=new URL("signal-cache/"+id,location.href);
   const cache=await globalThis.caches?.open("prime-confirmed-v1").catch(()=>null);
   let receipt=await cache?.match(key.href);

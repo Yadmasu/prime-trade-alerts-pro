@@ -95,6 +95,23 @@ def install(app,path,origin):
         return web.json_response(dict(status=status,scan=scan,billing=False,now=int(time.time()*1000),
                                       window_s=int(os.getenv("MAX_SIGNAL_AGE_SECONDS","900"))),headers={'Cache-Control':'no-store'})
     app.router.add_get('/api/health',health)
+    async def push_status(req):
+        info=await notification_archive.lookup(path,control='push-status')
+        if not info:
+            raise web.HTTPServiceUnavailable()
+        return web.json_response(info,headers={'Cache-Control':'no-store'})
+    async def test_only(req):
+        # Random 128-bit link capability for non-trading tests only.
+        confirm=req.method=='POST'
+        if confirm and (req.headers.get('Origin')!=origin or req.content_type!='application/json'):
+            raise web.HTTPForbidden()
+        item=await notification_archive.lookup(path,req.match_info['ident'],control='test-only',confirm=confirm)
+        if not item or item.get('kind')!='test':
+            raise web.HTTPNotFound()
+        return web.json_response(item,headers={'Cache-Control':'no-store'})
+    app.router.add_get('/api/push-status',push_status)
+    app.router.add_get('/api/test-only/{ident:[a-f0-9]{32}}',test_only)
+    app.router.add_post('/api/test-only/{ident:[a-f0-9]{32}}',test_only)
     def digest(raw): return hashlib.sha256(raw.encode()).digest()
     async def session(req):
         if req.method=='POST' and (req.headers.get('Origin')!=origin or req.content_type!='application/json'):

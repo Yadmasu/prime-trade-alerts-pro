@@ -11,15 +11,19 @@ import zlib
 from aiohttp import web
 
 
+def ensure(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS notifications (
+            id TEXT PRIMARY KEY, created INTEGER NOT NULL, payload TEXT NOT NULL,
+            candles BLOB, status TEXT NOT NULL, provider_id TEXT, receipt TEXT)""")
+
+
 def prepare(path,signal,rows):
     if not rows or rows[0]['t']!=signal['first'] or rows[-1]['t']!=signal['candle']:
         raise ValueError('Chart unavailable')
     raw=json.dumps(dict(signal,kind='confirmed'),allow_nan=False,sort_keys=True)
     snapshot=zlib.compress(json.dumps(rows,allow_nan=False).encode())
     with closing(sqlite3.connect(path,timeout=2)) as db, db:
-        db.execute("""CREATE TABLE IF NOT EXISTS notifications (
-            id TEXT PRIMARY KEY, created INTEGER NOT NULL, payload TEXT NOT NULL,
-            candles BLOB, status TEXT NOT NULL, provider_id TEXT, receipt TEXT)""")
+        ensure(db)
         db.execute("""INSERT OR IGNORE INTO notifications (id,created,payload,candles,status)
                       VALUES (?,?,?,?,'prepared')""",(signal['chart_id'],int(time.time()),raw,snapshot))
         saved,state=db.execute('SELECT payload,status FROM notifications WHERE id=?',
@@ -57,13 +61,21 @@ def read(path,ident=None,before=None):
                     before=rows[49][0] if len(rows)>50 else None)
 
 
-async def start_worker(path):
+async def start_worker(path,dry=True,resolved=False):
+    import push_control
     token=os.getenv('PUSH_STATUS_TOKEN','')
     if len(token)<32 or os.getenv('PRIME_ORIGIN'):
         return
     async def fetch(req):
         if not hmac.compare_digest(req.headers.get('Authorization','').encode(),('Bearer '+token).encode()):
             raise web.HTTPUnauthorized()
+        if req.path=='/push-status':
+            return web.json_response(await asyncio.to_thread(push_control.status,path,dry,resolved))
+        if req.path=='/test-only':
+            item=await asyncio.to_thread(push_control.test_record,path,req.query.get('id',''),req.method=='POST')
+            if not item:
+                raise web.HTTPNotFound()
+            return web.json_response(item)
         ident=req.query.get('id') if req.path=='/notification' else None
         if req.path=='/notification' and not ident:
             raise web.HTTPBadRequest()
@@ -71,29 +83,39 @@ async def start_worker(path):
             item=await asyncio.to_thread(read,path,ident,req.query.get('before'))
         except ValueError:
             raise web.HTTPBadRequest()
-        if not item:
+        if item is None:
             raise web.HTTPNotFound()
         return web.json_response(item,headers={'Cache-Control':'no-store'})
     app=web.Application()
     for route in ('/notifications','/notification'):
         app.router.add_get(route,fetch)
+    app.router.add_get('/push-status',fetch)
+    app.router.add_get('/test-only',fetch)
+    app.router.add_post('/test-only',fetch)
     runner=web.AppRunner(app,access_log=None)
     await runner.setup()
     await web.TCPSite(runner,None,8092).start()
     return runner
 
 
-async def lookup(path, ident=None, before=None):
+async def lookup(path, ident=None, before=None, *, control=None, confirm=False):
     """Called by the authenticated dashboard. Worker volumes are separate."""
     import aiohttp
     token=os.getenv("PUSH_STATUS_TOKEN","")
+    if control not in (None,'push-status','test-only') or (confirm and control!='test-only'):
+        raise web.HTTPBadRequest()
     if len(token)<32:
+        if control=='test-only':
+            import push_control
+            return await asyncio.to_thread(push_control.test_record,path,ident,confirm)
+        if control:
+            raise web.HTTPServiceUnavailable()
         return await asyncio.to_thread(read,path,ident,before)
-    route='notification' if ident else 'notifications'
+    route=control or ('notification' if ident else 'notifications')
     params={'id':ident} if ident else {'before':before} if before else {}
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as client:
-            async with client.get('http://prime-trade-alerts-pro.railway.internal:8092/'+route,
+            async with client.request('POST' if confirm else 'GET','http://prime-trade-alerts-pro.railway.internal:8092/'+route,
                                   params=params,headers={'Authorization':'Bearer '+token},
                                   allow_redirects=False) as response:
                 if response.status==404:

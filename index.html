@@ -1052,7 +1052,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 
   <button type="button" id="notificationPill" class="top-status" aria-label="Open signal notification settings" style="cursor:pointer">
     <span class="status-dot"></span>
-    <span id="notificationPillText">ALERTS OFF</span>
+    <span id="notificationPillText">CHECKING DEVICE</span>
   </button>
 </header>
 
@@ -1277,10 +1277,12 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
       volume confirmation and verified live price.
     </p>
 
-    <button id="alertsToggle">ENABLE SIGNAL NOTIFICATIONS</button>
+    <p id="senderStatus" role="status" class="muted mini">Checking alert sender…</p>
+    <a href="account.html#notifications" style="color:#67e8c7">Notification History</a>
+    <button id="alertsToggle">ENABLE PUSH ON THIS DEVICE</button>
 
     <p id="alertsStatus" class="muted mini">
-      Alerts are currently off.
+      Checking notification permission on this device.
     </p>
   </div>
 </section>
@@ -4904,6 +4906,23 @@ function showSignalToast(
 
 }
 
+async function refreshSender(){
+  const output=$('senderStatus');
+  try{
+    const response=await fetch('/api/push-status',{cache:'no-store',signal:AbortSignal.timeout(6500)});
+    if(!response.ok)throw Error();
+    const state=await response.json();
+    const ready=state.target_resolved===true&&state.scanner_current===true;
+    const mode=state.dry_run===true?'DRY RUN · Confirmed pushes paused':
+      state.dry_run===false&&ready?'Confirmed push sender enabled':'Sender not ready';
+    output.textContent=mode+' · '+(state.target_resolved?'iPhone target found':'iPhone target unavailable')+
+      (state.scanner_current?'':' · Scanner stale');
+  }catch{output.textContent='Sender status unavailable · Delivery unverified';}
+}
+refreshSender();
+setInterval(refreshSender,60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSender();});
+
 async function syncPushState(){
 
   const oneSignal =
@@ -4914,19 +4933,19 @@ async function syncPushState(){
 
   $('alertsToggle').textContent =
     active
-      ? 'DISABLE SIGNAL NOTIFICATIONS'
-      : 'ENABLE SIGNAL NOTIFICATIONS';
+      ? 'DISABLE PUSH ON THIS DEVICE'
+      : 'ENABLE PUSH ON THIS DEVICE';
 
   $('alertsStatus').textContent =
     active
       ? 'Registered on this device · Subscription ending '+subscription.id.slice(-8)
-      : 'Enable once to receive confirmed signals while the app is closed.';
+      : 'Push is not registered on this device. The sender is checked separately.';
 
   setNotificationState(
     active,
     active
-      ? 'PUSH REGISTERED'
-      : 'ALERTS OFF'
+      ? 'DEVICE REGISTERED'
+      : 'DEVICE PUSH OFF'
   );
 
 }
@@ -4957,13 +4976,19 @@ window.addEventListener(
       ios&&!standalone
         ?'On iPhone: Share → Add to Home Screen, open the installed app, then enable notifications.'
         :'Push service could not start. Reload the app and try again.';
-    setNotificationState(false,'ALERTS OFF');
+    setNotificationState(false,'DEVICE UNVERIFIED');
   }
 );
 
 if(window.YOYOOneSignal){
   bindPushSubscription();
+}else if(window.YOYOOneSignalError){
+  window.dispatchEvent(new Event('yoyo-onesignal-error'));
 }
+setTimeout(()=>{
+  if(!window.YOYOOneSignal&&!window.YOYOOneSignalError)
+    window.dispatchEvent(new Event('yoyo-onesignal-error'));
+},12000);
 
 $('alertsToggle').onclick =
 async()=>{
