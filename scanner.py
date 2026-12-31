@@ -1127,6 +1127,13 @@ async def main() -> None:
     worker=await notification_archive.start_worker(archive_path,DRY_RUN,bool(IPHONE_SUBSCRIPTION_ID and REST_KEY))
     if worker:
         await push_control.controlled_test(archive_path,DRY_RUN,APP_ID,REST_KEY,IPHONE_SUBSCRIPTION_ID,APP_URL)
+    if worker and DRY_RUN and os.getenv('PRIME_SENDER_ONLY') == 'true':
+        print("Private push and archive ready, duplicate dry scanner disabled",flush=True)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await worker.cleanup()
+        return
     if RUN_ONCE:
         await scan_loop()
         return

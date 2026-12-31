@@ -44,3 +44,23 @@ def test_locked_writer_does_not_block_reader(tmp_path):
         assert history.latest(path)['scans'][0]['markets']==146
         assert ledger.pending(path)==[]
     asyncio.run(run())
+
+
+def test_private_sender_keeps_archive_without_duplicate_scan(tmp_path,monkeypatch):
+    from unittest.mock import AsyncMock
+    monkeypatch.setenv("PRIME_SENDER_ONLY","true")
+    async def run():
+        worker=AsyncMock()
+        with patch.object(scanner,'STATE_FILE',tmp_path/'state.json'), patch.object(history,'start'), \
+             patch.object(scanner,'resolve_phone'), patch.object(scanner,'DRY_RUN',True), \
+             patch.object(scanner.notification_archive,'start_worker',return_value=worker), \
+             patch('push_control.controlled_test') as ready, patch.object(scanner,'scan_loop') as scan:
+            task=asyncio.create_task(scanner.main())
+            await asyncio.sleep(.02)
+            assert not task.done()
+            ready.assert_awaited_once()
+            scan.assert_not_awaited()
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+            worker.cleanup.assert_awaited_once()
+    asyncio.run(run())

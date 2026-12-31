@@ -66,13 +66,13 @@ def install(app,path,origin):
     import notification_archive
     import recovery
     recovery.install(app,accounts,origin,lock,derive)
+    def latest_scan():
+        with closing(prime_db.connect(path)) as db:
+            db.row_factory=sqlite3.Row
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scans'").fetchone():return None
+            row=db.execute('SELECT at,markets,deferred,dry FROM scans ORDER BY at DESC LIMIT 1').fetchone()
+            return dict(row) if row else None
     async def health(req):
-        def latest_scan():
-            with closing(prime_db.connect(path)) as db:
-                db.row_factory=sqlite3.Row
-                if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scans'").fetchone():return None
-                row=db.execute('SELECT at,markets,deferred,dry FROM scans ORDER BY at DESC LIMIT 1').fetchone()
-                return dict(row) if row else None
         try:
             scan=await asyncio.to_thread(latest_scan)
         except sqlite3.Error:
@@ -103,6 +103,9 @@ def install(app,path,origin):
         info=await notification_archive.lookup(path,control='push-status')
         if not info:
             raise web.HTTPServiceUnavailable()
+        if info.pop("sender_only",False):
+            scan=await asyncio.to_thread(latest_scan)
+            info["scanner_current"]=bool(scan and 0<=time.time()-scan["at"]<120)
         return web.json_response(info,headers={'Cache-Control':'no-store'})
     async def test_only(req):
         # Random 128-bit link capability for non-trading tests only.
