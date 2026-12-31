@@ -2761,7 +2761,7 @@ async function candles(
 
 }
 
-function evaluate(candles15,candles1h,strategy){
+function evaluate(candles15,candles1h,strategy,candles4h){
 
   if(
     candles15.length < 110 ||
@@ -2983,19 +2983,8 @@ function evaluate(candles15,candles1h,strategy){
 
       riskPct = risk/entry;
 
-      const direction =
-        side === 'LONG'
-          ? 1
-          : -1;
-
-      tp1 =
-        entry+direction*2*risk;
-
-      tp2 =
-        entry+direction*3*risk;
-
-      tp3 =
-        entry+direction*4*risk;
+      const levels=structureTargets(candles15,candles1h,candles4h,side,entry,stop);
+      [tp1,tp2,tp3]=levels.map(z=>z.price);
 
     }
 
@@ -3055,6 +3044,34 @@ function openingRangeAndVwap(candles15){
     vwap:session.reduce((a,c)=>a+((c.h+c.l+c.c)/3)*c.v,0)/volume};
 }
 
+function structureTargets(m,h,f,side,entry,stop){
+  if(!['LONG','SHORT'].includes(side)||!f||Math.min(m.length,h.length,f.length)<15)return [];
+  const d=side==='LONG'?1:-1, key=d===1?'h':'l', risk=d*(entry-stop);
+  const spacing=.15*atr(h);
+  const cap=Math.min(2*atr(f),1.5*Math.max(...f.slice(-6).map(r=>r.h-r.l)));
+  if(![risk,spacing,cap,entry,stop].every(x=>Number.isFinite(x)&&x>0))return [];
+  const points=[],zones=[];
+  for(const [bars,label] of [[m.slice(-96),'15m'],[h.slice(-168),'1H'],[f.slice(-180),'4H']]){
+    const v=bars.map(b=>d*b[key]);
+    for(let i=2;i<v.length-2;i++){
+      if(v[i]>Math.max(v[i-2],v[i-1])&&v[i]>=Math.max(v[i+1],v[i+2]))points.push([v[i],label]);
+    }
+  }
+  points.push([Math.max(...h.slice(-24).map(r=>d*r[key])),'24h']);
+  for(const [value,label] of points.sort((a,b)=>a[0]-b[0])){
+    const distance=value-d*entry;
+    if(!(distance>0&&distance<=cap))continue;
+    if(!zones.length||value-d*zones.at(-1).price>spacing){
+      if(zones.length===3)break;
+      zones.push({price:d*value,rr:distance/risk,sources:[],repeated:false});
+    }
+    const zone=zones.at(-1);
+    if(zone.sources.includes(label))zone.repeated=true;
+    else zone.sources.push(label);
+  }
+  return zones;
+}
+
 function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),validityMs=900000){
   if(candles15?.length<110||!candles1h||candles1h.length<95||!candles4h||candles4h.length<95)
     return {confirmed:false,reason:'Insufficient completed 15m/1H/4H candles',checks:{}};
@@ -3092,7 +3109,8 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),va
     break;
   }
   const edge=isLong?Math.max(...candles1h.slice(-24).map(x=>x.h)):Math.min(...candles1h.slice(-24).map(x=>x.l));
-  const space=(isLong?1:-1)*(edge-entry);
+  const space=d*(edge-entry);
+  const zones=structureTargets(candles15,candles1h,candles4h,side,entry,stop);
   const checks={
     trend:directional&&ha>0&&trendStructure&&higher(candles1h)===side&&higher(candles4h)===side,
     volume:Number.isFinite(vr)&&vr>=1.5,
@@ -3100,10 +3118,12 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),va
     vwap:opening&&directional?(isLong?entry>opening.vwap:entry<opening.vwap):null,
     opening:opening&&directional?(isLong?entry>opening.orh:entry<opening.orl):null,
     retest:directional&&retest,
-    clearance:directional&&!(space>0&&space<2*risk),
+    targets:zones.length===3,
+    costs:zones.length>0&&d*(zones[0].price-entry)>.001*(entry+zones[0].price),
+    clearance:directional&&zones.length>0&&!(space>0&&space<d*(zones[0].price-entry)),
     breakout:directional&&breakout,
     candle:directional&&a>0&&d*(entry-last.o)>0&&d*(entry-fast.at(-1))>0,
-    risk:directional&&Number.isFinite(riskPct)&&riskPct>0&&stop>0&&entry+d*4*risk>0,
+    risk:directional&&Number.isFinite(riskPct)&&riskPct>0&&stop>0,
     fresh:end===Math.floor(clock/900000)*900000
   };
   const quality=[checks.trend,checks.cross,checks.breakout,checks.retest,checks.volume,
@@ -3112,7 +3132,7 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),va
   if(checks.fresh&&age>=validityMs)failed.push('entry expired');
   if(!opening)failed.push('session data');
   if(quality<8)failed.push('quality below 8');
-  const preview=directional&&checks.fresh&&Math.min(entry,stop,entry+d*4*risk)>0?{side,vr,entry,stop,tp1:entry+d*2*risk,tp2:entry+d*3*risk,tp3:entry+d*4*risk}:null;
+  const preview=directional&&checks.fresh&&Math.min(entry,stop)>0?{side,vr,entry,stop,zones,tp1:zones[0]?.price,tp2:zones[1]?.price,tp3:zones[2]?.price}:null;
   if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.filter(k=>k!=='cross'||checks.breakout).map(k=>k==='cross'?'alignment since breakout':k).join(', '),emaSide:side,checks,quality,preview,time:end};
   return {...analysis,...opening,...preview,emaSide:side,preview,quality,vr,a,riskPct,time:end,candle:last.t,last,confirmed:true,reason:'CONFIRMED',checks};
 
@@ -3124,7 +3144,7 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
     ['15m + 1H + 4H trend',checks.trend],
     ['Volume ≥ 1.5×',checks.volume],
     ['15m EMA9/21 + 1H/4H alignment since breakout',checks.breakout?checks.cross:null],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
-    ['Structure break',checks.breakout],['Held level retest',checks.retest],['24h range clearance',checks.clearance],
+    ['Structure break',checks.breakout],['Held level retest',checks.retest],['Three distinct structural targets',checks.targets],['TP1 covers estimated costs · 10 bp per side',checks.costs],['24h range clearance',checks.clearance],
     ['Directional candle close',checks.candle],
     ['Valid stop and targets',checks.risk],
     ['Fresh 15m candle',checks.fresh],
@@ -3151,6 +3171,16 @@ function stopWarning({entry,stop}){
 }
 
 function levelGrid(signal={}){
+  const targetLabel=i=>{
+    const price=signal['tp'+i],risk=Math.abs(signal.entry-signal.stop);
+    if(!Number.isFinite(price)||!(risk>0))return 'TP'+i+' · WAIT';
+    const zone=signal.zones?.[i-1];
+    const source=zone?'<br>'+zone.sources.filter(x=>['15m','1H','4H','24h'].includes(x)).join(' / ')+
+      (zone.repeated?' · repeated level':''):'';
+    const reward=Math.abs(price-signal.entry);
+    const net=(reward-.001*(price+signal.entry))/(risk+.001*(signal.stop+signal.entry));
+    return 'TP'+i+' · '+(reward/risk).toFixed(2)+'R gross<br>'+net.toFixed(2)+'R est. net'+source;
+  };
 
   return`
 
@@ -3172,21 +3202,21 @@ function levelGrid(signal={}){
       </div>
 
       <div class="metric level-card level-target">
-        <small>TP1 · 2R</small>
+        <small>${targetLabel(1)}</small>
         <strong class="green">
           ${fmt(signal.tp1)}
         </strong>
       </div>
 
       <div class="metric level-card level-target">
-        <small>TP2 · 3R</small>
+        <small>${targetLabel(2)}</small>
         <strong class="green">
           ${fmt(signal.tp2)}
         </strong>
       </div>
 
       <div class="metric level-card level-target">
-        <small>TP3 · 4R</small>
+        <small>${targetLabel(3)}</small>
         <strong class="green">
           ${fmt(signal.tp3)}
         </strong>
@@ -3311,7 +3341,7 @@ function renderConfirmed(
       volume:'Volume ≥ 1.5×',
       fresh:'Fresh completed 15m candle',
       ...(signal.checks?.breakout?{cross:'15m EMA9/21 + 1H/4H alignment since breakout'}:{}),
-      breakout:'6-bar structure break',retest:'Held level retest',clearance:'24h high or low before TP1',
+      breakout:'6-bar structure break',retest:'Held level retest',costs:'TP1 must cover estimated costs',targets:'Need three structural targets within range',clearance:'TP1 clearance',
       candle:'Directional candle close'
     };
     const missing = Object.entries(checkLabels)
@@ -3437,6 +3467,7 @@ async function validatePrice(info, signal, candles15){
      !Number.isFinite(Number(context.openInterest)*current)||!(Number(context.openInterest)*current>=100000)||!Number.isFinite(averageRange)||averageRange<=0||age<0||age>=entryWindowMs) return false;
   const drift=Math.min(signal.entry*.005,averageRange*.35);
   const execRisk=Math.abs(executable-signal.stop)/executable;
+  if(![executable,current].every(px=>Math.abs(signal.tp1-px)>.001*(signal.tp1+px)))return false;
   if(!(Number.isFinite(execRisk)&&signal.stop>0&&Math.abs(executable-signal.entry)<=drift&&
       (signal.side==='LONG'?signal.stop<executable&&executable<signal.tp1:signal.tp1<executable&&executable<signal.stop)))return false;
   const liveRisk=Math.abs(current-signal.stop)/current;
@@ -4591,7 +4622,7 @@ async function analyze(){
       evaluate(
         candles15,
         candles1h,
-        $('strategy').value
+        $('strategy').value, data.get('4h')
       );
 
     if(analysis.error){

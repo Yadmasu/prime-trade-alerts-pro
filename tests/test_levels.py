@@ -21,4 +21,6 @@ def test_warning_is_advisory_in_both_directions():
             assert wide_stop(100,stop)==(distance>3)
             assert valid_levels(dict(side=side,entry=100,stop=stop,quality=8,
                 tp1=100+d*2*distance,tp2=100+d*3*distance,tp3=100+d*4*distance))
-        assert stop_for([dict(h=100+d*i+1,l=100+d*i-1) for i in range(6)],side,100,100) is None
+        # A synthetic negative 4R projection no longer invalidates a positive short stop.
+        stop=stop_for([dict(h=100+d*i+1,l=100+d*i-1) for i in range(6)],side,100,100)
+        assert stop == (None if side=='LONG' else 250)

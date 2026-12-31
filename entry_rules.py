@@ -17,21 +17,35 @@ def stop_for(rows, side, entry, hourly_atr):
     swing=min(d*float(r["l" if d==1 else "h"]) for r in rows[-6:])
     risk=max(d*entry-swing+.1*hourly_atr,1.5*hourly_atr)
     stop=entry-d*risk
-    target=entry+d*4*risk
-    return stop if 0<stop<float("inf") and 0<target<float("inf") and stop!=entry else None
+    return stop if 0<stop<float("inf") and stop!=entry else None
 
 def wide_stop(entry, stop):
     # Compare prices at the boundary to avoid rounding a 3% distance upward.
     return stop < entry*.97 or stop > entry*1.03
+
+def covers_costs(entry, target, side):
+    # Same assumption as the replay, 5 bp fee + 5 bp slippage each way.
+    d = {"LONG":1,"SHORT":-1}[side]
+    return d*(target-entry) > .001*(target+entry)
+
 
 def valid_levels(s):
     try:
         d={"LONG":1,"SHORT":-1}[s["side"]]
         e=s["entry"]
         risk=d*(e-s["stop"])
-        return (isfinite(e) and e>0 and 0<risk and 0<s["stop"]<float("inf")
-                and s["quality"]>=8 and s["quality"]<=10
-                and all(0<s[f"tp{i}"]<float("inf") and isclose(s[f"tp{i}"],e+d*risk*(i+1),rel_tol=1e-9) for i in (1,2,3)))
+        prices=[e,s["tp1"],s["tp2"],s["tp3"]]
+        if not (0<s["stop"]<float("inf") and 0<risk<float("inf") and 8<=s["quality"]<=10
+                and all(isfinite(v) and v>0 for v in prices)
+                and all(d*(b-a)>0 for a,b in zip(prices,prices[1:]))):
+            return False
+        # New records carry the observed zone prices and planned reward/risk ratios.
+        if "zones" in s:
+            return covers_costs(e,s["tp1"],s["side"]) and len(s["zones"])==3 and all(
+                z["price"]==price and isclose(z["rr"],d*(price-e)/risk,rel_tol=1e-9)
+                for z,price in zip(s["zones"],prices[1:]))
+        # Archived fixed plans retain their original integrity check.
+        return all(isclose(v,e+d*risk*i,rel_tol=1e-9) for i,v in enumerate(prices[1:],2))
     except (KeyError,TypeError,ValueError):
         return False
 

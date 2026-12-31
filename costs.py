@@ -13,6 +13,10 @@ def settle(signal, bars, rates, fee_bps=5, slip_bps=5, *, horizon=16):
     if abs(entry-signal['entry'])>signal['max_drift'] or not (
             entry > 0 and signal['stop'] > 0 and 0 < risk < math.inf and d*(signal['tp1']-entry)>0):
         return None
+    if "zones" in signal:
+        from entry_rules import covers_costs
+        if not covers_costs(entry,signal["tp1"],signal["side"]):
+            return None
     funding=0
     reason='TIME'
     for i,b in enumerate(bars):

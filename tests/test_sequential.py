@@ -20,6 +20,12 @@ def test_existing_alignment_held_touch_and_no_second_break(side,d):
         m[i].update(o=o,c=price,h=max(o,price)+.03,l=min(o,price)-.03)
     m[-2]['l' if d==1 else 'h']=100-d*.05
     m[-1]['v']=170
+    # Confirmed prior swing levels, well before the breakout.
+    for r in f:
+        r["h"]+=.2
+        r["l"]-=.2
+    for i,delta in [(-35,.72),(-29,.80),(-23,.89)]:
+        m[i]['h' if d==1 else 'l']=100+d*delta
     assert not scanner.breaks_structure(m,side)
     assert not any(scanner.recent_crosses(*[scanner.ema([r['c'] for r in m],n) for n in (9,21)]))
     with patch('scanner.time.time',return_value=now/1000+120):
