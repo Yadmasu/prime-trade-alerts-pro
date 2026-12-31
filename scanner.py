@@ -1043,7 +1043,9 @@ async def run_cycle() -> None:
                 return
             if market.coin=='BTC':
                 print('BTC first gate',dict(gates),flush=True)
-            if os.getenv('EARLY_PUSH')=='true' and os.getenv('PRIME_ORIGIN') and not signal:
+            watch_scope=os.getenv('EARLY_MARKETS','*').split(',')
+            if (os.getenv('EARLY_PUSH')=='true' and os.getenv('PRIME_ORIGIN') and not signal
+                    and ('*' in watch_scope or market.coin in watch_scope)):
                 bars=_history_cache.get((market.coin,'15m',13),[])
                 if bars and not market.exclusions():
                     try:
