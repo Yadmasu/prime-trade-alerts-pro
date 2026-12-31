@@ -2038,7 +2038,8 @@ function selectCryptoMarket(id,run=false){
   invalidate();
 
   if(run){
-    document.getElementById('liveChart')?.scrollIntoView({behavior:'smooth'});
+    document.querySelector('[data-pro-tab="dashboard"]')?.click();
+    requestAnimationFrame(()=>document.getElementById('liveChart')?.scrollIntoView({behavior:'smooth'}));
   }
 }
 
