@@ -3123,7 +3123,7 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
   const rows=[
     ['15m + 1H + 4H trend',checks.trend],
     ['Volume ≥ 1.5×',checks.volume],
-    ['EMA9/21 alignment',checks.cross],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
+    ['EMA9/21 + higher-TF alignment since breakout',checks.cross],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
     ['Structure break',checks.breakout],['Held level retest',checks.retest],['24h range clearance',checks.clearance],
     ['Directional candle close',checks.candle],
     ['Risk 1.5%–3%',checks.risk],
