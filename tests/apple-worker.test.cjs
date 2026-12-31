@@ -28,6 +28,7 @@ test('Home Screen registration uses production scope and checks exact subscripti
     PushManager:{},navigator:{userAgent:'iPhone',standalone:true,serviceWorker:{register:async(url,opts)=>{
       assert.equal(opts.scope,reg.scope);assert.equal(url,reg.active.scriptURL);return reg;}}},
     document:{getElementById:el,addEventListener(){}},fetch:async(path,opts)=>{
+      if(path==='/api/notifications')return {ok:true,json:async()=>({events:[{signal:{kind:'test'},status:'accepted',id:'a'.repeat(32)}]})};
       if(path==='/api/push-status')return {json:async()=>({apple:{publicKey:'AAAA'}})};
       actions.push(JSON.parse(opts.body).action);
       return {ok:true,json:async()=>({matched:true,accepted:'TEST'})};
@@ -38,5 +39,7 @@ test('Home Screen registration uses production scope and checks exact subscripti
   assert.deepEqual(actions,['check']);
   await nodes.alertsToggle.onclick();
   assert.deepEqual(actions,['check','test']);
-  assert.equal(nodes.notificationPillText.textContent,'TAP TEST PUSH');
+  assert.equal(nodes.notificationPillText.textContent,'OPEN TEST');
+  await nodes.notificationPill.onclick();
+  assert.equal(ctx.location.href,'/confirmed.html?signal='+'a'.repeat(32)+'&test=1');
 });

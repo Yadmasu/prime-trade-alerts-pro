@@ -48,7 +48,26 @@
 (async()=>{
   const {register,show,failure,button}=window.primeDevice;
   const remove=document.getElementById('unpair'),login=document.getElementById('pushLogin');
-  let reg,key,sub;
+  let reg,key,sub,pending=false;
+  const pill=document.getElementById('notificationPill');
+  const settings=pill.onclick;
+  pill.onclick=async()=>{
+    if(!pending)return settings();
+    try{
+      show('OPENING TEST','Looking up the latest test…');
+      const r=await fetch('/api/notifications',{cache:'no-store'});
+      if(r.status===401){location.href='/account.html#notifications';return;}
+      if(!r.ok)throw Error('Notification History unavailable');
+      const test=(await r.json()).events.find(e=>e.signal.kind==='test'&&e.status==='accepted');
+      if(!test||!/^[a-f0-9]{32}$/.test(test.id))throw Error('Test unavailable. Open Notification History.');
+      location.href='/confirmed.html?signal='+test.id+'&test=1';
+    }catch(e){failure('Open test',e);settings();}
+  };
+  function awaiting(text){
+    pending=true;
+    pill.setAttribute?.('aria-label','Open latest iPhone test');
+    show('OPEN TEST',text+' Tap OPEN TEST at the top, then Confirm receipt.');
+  }
   const api=async(action)=>{
     const r=await fetch('/api/device',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({action,subscription:sub})});
@@ -62,6 +81,7 @@
   };
   async function refresh(){
     sub=await reg.pushManager.getSubscription();
+    pending=false;
     remove.hidden=!sub;
     if(!sub){
       show('READY TO PAIR','Tap to send a single no-trade test to this iPhone.');
@@ -73,8 +93,9 @@
     if(old&&(old.byteLength!==key.length||new Uint8Array(old).some((v,i)=>v!==key[i])))
       throw Error('This site has a previous push key. Disconnect this device before pairing.');
     const state=await api('check');
-    if(state.matched)show('DEVICE VERIFIED','This subscription matches the confirmed sender destination.',true);
-    else if(state.pending)show('TAP TEST PUSH','Tap the latest PRIME TEST notification and choose Confirm receipt within 15 minutes.');
+    if(state.pending)awaiting('Test pending.');
+    else if(state.matched)show('DEVICE VERIFIED','This subscription matches the confirmed sender destination.',true);
+
     else show('READY TO PAIR','Subscription found. Send a test to confirm the current device.');
   }
   try{
@@ -99,7 +120,7 @@
         sub=sub||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
         remove.hidden=false;
         const result=await api('test');
-        show('TAP TEST PUSH',result.accepted+' accepted. Tap the notification and choose Confirm receipt within 15 minutes.');
+        awaiting(result.accepted+' accepted.');
       }catch(e){failure('Pair iPhone',e);}
       finally{button.disabled=false;}
     };
@@ -112,6 +133,9 @@
       }catch(e){failure('Disconnect',e);}
       finally{remove.disabled=false;}
     };
+    navigator.serviceWorker.addEventListener?.('message',event=>{
+      if(event.data?.type==='prime-test-ready')awaiting('Test received on this device.');
+    });
     document.addEventListener('visibilitychange',()=>{
       if(!document.hidden&&!button.disabled)refresh().catch(e=>failure('Mapping',e));
     });

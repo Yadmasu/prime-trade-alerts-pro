@@ -121,7 +121,23 @@ async function prepareSharing(signal){
 async function openSignal(){
   const id=new URLSearchParams(location.search).get("signal");requireValue(/^[a-f0-9]{32}$/.test(id||""));
   if(new URLSearchParams(location.search).get('test')==='1'){
-    const proof=new URLSearchParams(location.hash.slice(1)).get('proof');
+    let proof=new URLSearchParams(location.hash.slice(1)).get('proof');
+    // History and the in-app button provide only an ID. The proof must come from this device.
+    const local=await globalThis.caches?.open('prime-pair-v1').catch(()=>null);
+    async function recover(){
+      if(/^[a-f0-9]{48}$/.test(proof))return true;
+      try{
+        const saved=await (await local?.match('/pair-receipt'))?.json();
+        if(saved?.expires<Date.now())await local.delete('/pair-receipt');
+        if(saved?.id===id&&saved.expires>Date.now())proof=saved.proof;
+      }catch{}
+      if(!proof)try{
+        const reg=await navigator.serviceWorker.getRegistration();
+        const notes=await reg.getNotifications({tag:id});
+        proof=notes.find(n=>n.data?.id===id)?.data?.proof;
+      }catch{}
+      return /^[a-f0-9]{48}$/.test(proof);
+    }
     const route='api/test-only/'+id;
     const response=await fetch(route,{cache:'no-store'});
     if(!response.ok)throw Error('Test receipt unavailable.');
@@ -138,12 +154,21 @@ async function openSignal(){
       button.textContent=button.disabled?'Receipt confirmed':'Confirm receipt';
     }
     display(test.status);
+    if(!button.disabled&&!await recover()){
+      status.append(document.createElement('br'),'Open this test from iPhone Notification Center. If the banner is gone, return to Markets and send one new test, then tap OPEN TEST.',document.createElement('br'));
+      button.textContent='Check this device again';
+    }
     button.onclick=async()=>{
       button.disabled=true;
       try{
+        if(!await recover()){button.disabled=false;button.textContent='No receipt yet · Check again';return;}
         const saved=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proof})});
+        if(saved.status===403){button.textContent='Test expired or replaced · Open the latest test';return;}
         if(!saved.ok)throw Error();
         display((await saved.json()).status);
+        try{
+          if((await (await local?.match('/pair-receipt'))?.json())?.id===id)await local.delete('/pair-receipt');
+        }catch{}
         if(proof)window.history.replaceState(null,'',location.pathname+location.search);
       }catch{button.disabled=false;button.textContent='Retry confirmation';}
     };

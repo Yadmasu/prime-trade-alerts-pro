@@ -13,3 +13,7 @@ Next verify both production services run the implementation SHA, /api/push-statu
 Both existing Railway services report SUCCESS pinned to 8e8f7f4e2f3a2b1ccb91999aba20b22f27c49ab3 on fix/v6-sequential. Live dashboard, device script, root worker and receipt script matched GitHub byte for byte. Live Apple public key available, single-owner eligibility true, unsigned device check HTTP 401, scanner current, archive ready, dry run true and auto_trade false. Local Chromium activated /prime-worker.js at root scope. No physical iPhone confirmation at this checkpoint.
 
 Next inspect /api/push-status apple.paired (ignore legacy target_resolved), sender logs for Apple push acceptance and receipt confirmation, then confirm DEVICE VERIFIED on the actual iPhone and test record after reopening Notification History. No further reinstall. No automatic fallback to the old GitHub target. Keep the trading and live alert gates closed.
+
+## Header receipt fix from 772e331
+
+User confirmed physical delivery of 3863. A later 6790 replaced it. The highlighted header scrolled to settings and did not open the test. OPEN TEST now opens the latest accepted test in the dashboard. New worker keeps the latest receipt locally for up to 15 minutes of usability. Existing visible notifications can be read when supported. Only device proof plus a user confirmation can pair. 53 Python tests, 30 subtests, 36 JS tests and a local Chromium receipt recovery and cleanup simulation passed. Deploy dashboard only. Keep sender at 8e8f7f4. Next verify physical tap, apple.paired, and reopened history.
