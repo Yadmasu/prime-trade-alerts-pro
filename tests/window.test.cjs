@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),test=require('node:test'),assert=require('node:assert/strict');
 const src=fs.readFileSync(require('node:path').join(__dirname,'..','index.html'),'utf8');
 const ctx={};
-for(const name of ['ema','atr','volumeRatio','openingRangeAndVwap','confirmEntry']){
+for(const name of ['ema','atr','volumeRatio','openingRangeAndVwap','structureTargets','confirmEntry']){
   const start=src.indexOf('function '+name+'(');
   vm.runInNewContext(src.slice(start,src.indexOf('\n}',start)+2),ctx);
 }
@@ -21,7 +21,9 @@ test('07:45 ET close is current at 07:56, even after a five-minute entry expires
     assert.equal(s.reason.includes('entry expired'),minutes===5);
     assert.equal(s.confirmed,false);
     assert.ok(Number.isFinite(s.quality));
-    for(const key of ['entry','stop','tp1','tp2','tp3'])assert.ok(s.preview[key]>0);
+    for(const key of ['entry','stop'])assert.ok(s.preview[key]>0);
+    assert.equal(s.checks.targets,false);
+    assert.equal(s.preview.tp3,undefined);
   }
   for(const clock of [close-1,close+900000]){
     const s=check(clock,1800000);

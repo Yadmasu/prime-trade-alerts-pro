@@ -1,6 +1,6 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const source=fs.readFileSync(require("path").join(__dirname,"..","index.html"),'utf8'),ctx={};
-for(const name of ['ema','atr','volumeRatio','openingRangeAndVwap','confirmEntry']){
+for(const name of ['ema','atr','volumeRatio','openingRangeAndVwap','structureTargets','confirmEntry']){
  const i=source.indexOf('function '+name+'(');
  vm.runInNewContext(source.slice(i,source.indexOf('\n}',i)+2),ctx);
 }
@@ -13,7 +13,7 @@ for(const [s,t,e] of events){
  });
  const r=ctx.confirmEntry(m,{},h,f,t);
  assert.equal(r.confirmed,e.volume>=1.5);
- if(r.confirmed){assert.equal(r.side,e.side);assert.equal(r.quality,e.quality);assert.ok(Math.abs(e.stop-r.stop)<1e-8)}
+ if(r.confirmed){assert.equal(r.side,e.side);assert.equal(r.quality,e.quality);assert.ok(Math.abs(e.stop-r.stop)<1e-8);for(const k of ['tp1','tp2','tp3'])assert.equal(r[k],e[k])}
  else assert.ok(r.preview&&r.quality>=0);
 }
 console.log(events.length,'matched');
