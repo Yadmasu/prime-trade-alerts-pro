@@ -1,7 +1,7 @@
 """Summarize a single atomic scanner cycle for authenticated clients."""
 from entry_rules import valid_levels
 
-ERRORS = ('stale_', 'market_data_error', 'incomplete_', 'unclosed_', 'insufficient_', 'unclassified')
+ERRORS = ('stale_', 'market_data_error', 'incomplete_', 'unclosed_', 'insufficient_history', 'insufficient_15m_history', 'unclassified')
 
 
 def feed(report, now):

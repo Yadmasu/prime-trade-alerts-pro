@@ -34,3 +34,13 @@ def test_reconcile_without_counting_stale_or_deferred():
     assert r['confirmed']==1
     assert r['discovered']==4 and r['eligible']==3 and r['evaluated']==1
     assert r['evaluated']+len(r['unavailable'])+r['deferred']==r['eligible']
+
+
+def test_missing_targets_is_a_completed_wait_decision():
+    data=snapshot()
+    data['signals']=[]
+    data['markets']['VVV']['result']='insufficient_target_zones'
+    data['markets']['BTC']=dict(result='insufficient_15m_history',excluded=[])
+    result=feed(data,NOW)
+    assert result['evaluated']==1 and result['confirmed']==0
+    assert result['unavailable']=={'BTC':'insufficient_15m_history'}

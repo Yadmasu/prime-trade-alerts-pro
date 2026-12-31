@@ -10,7 +10,7 @@ import math
 import os
 import history as cloud_history
 import notification_archive
-from entry_rules import structure_ok, clear_path, valid_levels, stop_for, sequence, complete_frames
+from entry_rules import covers_costs, wide_stop, structure_ok, clear_path, valid_levels, stop_for, sequence, complete_frames
 import sqlite3
 import time
 import uuid
@@ -510,6 +510,41 @@ def recent_crosses(ema9_15, ema21_15):
     return cross_up, cross_down
 
 
+def structure_targets(m, h, f, side, entry, stop):
+    """Closed bars only. Use the near edge of each zone, never a projected R."""
+    if side not in ('LONG','SHORT') or min(len(m),len(h),len(f)) < 15:
+        return []
+    d = 1 if side == 'LONG' else -1
+    key = 'h' if d==1 else 'l'
+    risk = d*(entry-stop)
+    spacing = .15*atr(h)
+    cap = min(2*atr(f),1.5*max(r['h']-r['l'] for r in f[-6:]))
+    if not all(0<x<math.inf for x in (risk,spacing,cap,entry,stop)):
+        return []
+    points = []
+    for bars,label in ((m[-96:],'15m'),(h[-168:],'1H'),(f[-180:],'4H')):
+        values = [d*b[key] for b in bars]
+        for i in range(2,len(values)-2):
+            if values[i]>max(values[i-2:i]) and values[i]>=max(values[i+1:i+3]):
+                points.append((values[i],label))
+    points.append((max(d*r[key] for r in h[-24:]),'24h'))
+    zones = []
+    for value,label in sorted(points,key=lambda x:x[0]):
+        distance = value-d*entry
+        if not 0<distance<=cap:
+            continue
+        if not zones or value-d*zones[-1]['price']>spacing:
+            if len(zones)==3:
+                break
+            zones.append(dict(price=d*value,rr=distance/risk,sources=[],repeated=False))
+        z = zones[-1]
+        if label in z['sources']:
+            z['repeated'] = True
+        else:
+            z['sources'].append(label)
+    return zones
+
+
 def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict], diagnostics=None) -> dict | None:
     def reject(reason):
         if diagnostics is not None:
@@ -570,11 +605,19 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     entry = last["c"]
     stop = stop_for(rows1h,side,entry,atr(rows1h))
     if stop is None:
-        return reject("stop_outside_limit" if structure_ok(rows1h,side) else "hourly_structure")
-    risk = abs(entry - stop)
-    if not clear_path(rows1h,side,entry,entry+direction*2*risk):
+        return reject("invalid_stop" if structure_ok(rows1h,side) else "hourly_structure")
+    zones = structure_targets(rows15,rows1h,rows4h,side,entry,stop)
+    if len(zones)<3:
+        return reject("insufficient_target_zones")
+    if not covers_costs(entry,zones[0]['price'],side):
+        return reject("target_inside_costs")
+    if not clear_path(rows1h,side,entry,zones[0]['price']):
         return reject("opposing_daily_extreme")
     # Five mandatory setup points plus independent strength confirmations.
+    if not direction*(entry-anchored_vwap)>0:
+        return reject("anchored_vwap")
+    if not direction*(entry-(orh if long_aligned else orl))>0:
+        return reject("opening_range")
     quality = (5 + 2*int(direction*(entry-anchored_vwap)>0)
                + int(direction*(entry-(orh if long_aligned else orl))>0)
                + int(body >= .2*average_range) + int(vr >= 2))
@@ -590,9 +633,10 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
         "candle": last["t"],
         "entry": entry,
         "stop": stop,
-        "tp1": entry + direction * 2 * risk,
-        "tp2": entry + direction * 3 * risk,
-        "tp3": entry + direction * 4 * risk,
+        "zones": zones,
+        "tp1": zones[0]["price"],
+        "tp2": zones[1]["price"],
+        "tp3": zones[2]["price"],
         "volume": vr,
         "orh": orh, "orl": orl, "anchored_vwap": anchored_vwap,
         "max_drift": min(entry * .005, average_range * .35),
@@ -687,18 +731,16 @@ def fmt(value: float, size_decimals:int) -> str:
 async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
     if not valid_levels(signal):
         return False
-    d = {"LONG":1,"SHORT":-1}.get(signal.get("side"),0)
-    entry,stop=signal["entry"],signal["stop"]
-    risk=d*(entry-stop)
-    if not (entry>0 and .015-1e-10<=risk/entry<=.03+1e-10 and
-            all(math.isclose(signal[f"tp{i}"],entry+d*(i+1)*risk) for i in (1,2,3))):
-        return False
     title = f"PRIME TRADE ALERTS PRO · CONFIRMED · {signal['side']} · {market.coin}"
     body = (
         f"ENTRY {fmt(signal['entry'], market.size_decimals)} | SL {fmt(signal['stop'], market.size_decimals)} | "
         f"TP1 {fmt(signal['tp1'], market.size_decimals)} | TP2 {fmt(signal['tp2'], market.size_decimals)} | "
         f"TP3 {fmt(signal['tp3'], market.size_decimals)} | {signal['quality']}/10 | VOL {signal['volume']:.2f}×"
     )
+    if signal.get("zones"):
+        body += " | Planned " + " / ".join(f"{z['rr']:.2f}R" for z in signal["zones"])
+    if wide_stop(signal["entry"], signal["stop"]):
+        body += " | Risk warning: SL distance exceeds 3%"
     if "candle" in signal:
         body += " | " + datetime.fromtimestamp(signal["candle"]/1000+900, timezone.utc).strftime("%m-%d %H:%M UTC")
     if DRY_RUN:
@@ -830,7 +872,8 @@ def executable_quote_ok(book, market, signal, now_ms):
         d = {"LONG":1, "SHORT":-1}[signal["side"]]
         price = ask if d == 1 else bid
         risk = d*(price-signal["stop"])/price
-        return (.015-1e-10 <= risk <= .03+1e-10 and d*(signal["tp1"]-price)>0
+        return (0 < signal["stop"] < math.inf and risk > 0 and d*(signal["tp1"]-price)>0
+                and covers_costs(price,signal["tp1"],signal["side"])
                 and abs(price-signal["entry"]) <= signal["max_drift"])
     except (KeyError,IndexError,TypeError,ValueError,OverflowError):
         return False
@@ -862,9 +905,9 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             and math.isfinite(notional) and notional >= MIN_24H_NOTIONAL
             and 100000 <= float(context.get("openInterest") or 0)*current < math.inf
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
+            and covers_costs(current,signal["tp1"],signal["side"])
             and abs(current - signal["entry"]) <= signal["max_drift"]
-            # Match replay's entry risk bounds even when the quote is within drift.
-            and .015-1e-10 <= abs(current - signal["stop"]) / current <= .03+1e-10
+            and 0 < signal["stop"] < math.inf
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
                  else signal["tp1"] < current < signal["stop"])
         )

@@ -13,8 +13,8 @@ class QuoteRisk(unittest.IsolatedAsyncioTestCase):
         data = [{'universe': [{'name': 'BTC'}]}, [context]]
         for side, d in [('LONG', 1), ('SHORT', -1)]:
             for risk, move, allowed in [
-                (1.5, 0, True), (3, 0, True), (1.5, -.1, False),
-                (3, .1, False), (2, .2, True), (2, .6, False)
+                (1.5, 0, True), (3, 0, True), (1.5, -.1, True), (.1, -.15, False), (.1, .25, False),
+                (3, .1, True), (2, .2, True), (2, .6, False)
             ]:
                 with self.subTest(side=side, risk=risk, move=move):
                     signal = dict(side=side, entry=100, stop=100-d*risk,
@@ -47,6 +47,6 @@ class QuoteRisk(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(valid(100.21,100.22))
         self.assertFalse(valid(99.99,100.01,age=15001))
         self.assertFalse(valid(99.99,100.01,age=-1))
-        self.assertFalse(valid(99.99,100.01,stop=97))
-        self.assertFalse(valid(99.99,100.01,'SHORT',stop=103))
+        self.assertTrue(valid(99.99,100.01,stop=97))
+        self.assertTrue(valid(99.99,100.01,'SHORT',stop=103))
         self.assertFalse(valid(100.02,100.01))

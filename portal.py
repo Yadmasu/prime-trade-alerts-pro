@@ -86,7 +86,7 @@ def install(app,path,origin):
                     scan["excluded"]=sum(bool(m["excluded"]) for m in markets.values())
                     scan["duration_s"]=coverage["duration_s"]
                     scan["data_errors"]=sum(m.get("result","").startswith(
-                        ("insufficient","stale","market_data_error","incomplete","unclosed","unclassified"))
+                        ("insufficient_history","insufficient_15m_history","stale","market_data_error","incomplete","unclosed","unclassified"))
                         for m in markets.values())
                     if status=="current" and (coverage["directory_errors"] or
                             scan["data_errors"] or scan["duration_s"]>60):

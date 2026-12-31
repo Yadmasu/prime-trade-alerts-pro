@@ -13,6 +13,7 @@ test('Apple tap preserves exact confirmation and test proof only in fragment',as
     handlers.notificationclick({notification:{...shown,close(){}},waitUntil});
     await pending;
     assert.equal(url.origin,origin);
+    assert.equal(url.pathname,'/confirmed.html');
     assert.equal(url.searchParams.get('signal'),id);
     assert.equal(url.searchParams.get('test'),proof?'1':null);
     assert.equal(url.hash,proof?'#proof='+proof:'');
