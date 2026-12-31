@@ -47,7 +47,7 @@ def request_weight(body):
     if body["type"] != "candleSnapshot":
         return 20
     req = body["req"]
-    duration = {"1m": 60_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[req["interval"]]
+    duration = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[req["interval"]]
     count = min(5000, 1 + req["endTime"] // duration - req["startTime"] // duration)
     return 20 + math.ceil(max(0, count) / 60)
 
@@ -128,9 +128,13 @@ class Market:
             reasons.append("btc_disabled")
         if not math.isfinite(self.mid) or self.mid <= 0:
             reasons.append("invalid_price")
-        if not math.isfinite(self.notional) or self.notional < MIN_24H_NOTIONAL:
+        if not math.isfinite(self.notional):
+            reasons.append("missing_volume")
+        elif self.notional < MIN_24H_NOTIONAL:
             reasons.append("daily_volume")
-        if not math.isfinite(self.open_interest) or self.open_interest < 100000:
+        if not math.isfinite(self.open_interest):
+            reasons.append("missing_open_interest")
+        elif self.open_interest < 100000:
             reasons.append("open_interest")
         return reasons
 
@@ -234,6 +238,33 @@ _known_dexes = ("",)
 _directory_errors = []
 
 
+def reference_price(context):
+    for field in ("midPx","markPx"):
+        try:
+            value=float(context.get(field))
+        except (TypeError,ValueError,OverflowError):
+            continue
+        if math.isfinite(value) and value>0:
+            return value
+    return 0.0
+
+
+_last_exclusions = None
+
+def log_exclusions(inventory):
+    """Bounded diagnostics on membership changes, using only public market data."""
+    global _last_exclusions
+    signature=tuple(sorted((k,tuple(v["excluded"])) for k,v in inventory.items() if v["excluded"]))
+    if signature == _last_exclusions:
+        return
+    stamp=int(time.time()*1000)
+    rows=[[k,inventory[k]["volume_usd"],inventory[k]["oi_usd"],list(reasons)] for k,reasons in signature]
+    for i in range(0,len(rows),10):
+        print("Eligibility",stamp,i,len(rows),json.dumps(rows[i:i+10],separators=(",",":"),allow_nan=False),flush=True)
+    print("Eligibility totals",stamp,len(inventory),len(rows),MIN_24H_NOTIONAL,100000,flush=True)
+    _last_exclusions=signature
+
+
 async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
     global _known_dexes
     _directory_errors.clear()
@@ -279,9 +310,9 @@ async def discover_markets(session: aiohttp.ClientSession) -> list[Market]:
             context = contexts[index] if index < len(contexts) else {}
             coin = f"{dex}:{name}" if dex and ":" not in name else name
             try:
-                mid = float(context.get("midPx") or context.get("markPx") or 0)
-                notional = float(context.get("dayNtlVlm") or 0)
-                oi = float(context.get("openInterest") or 0)*mid
+                mid = reference_price(context)
+                notional = float(context["dayNtlVlm"]) if context.get("dayNtlVlm") not in (None,"") else math.nan
+                oi = float(context["openInterest"])*mid if mid and context.get("openInterest") not in (None,"") else math.nan
                 precision=int(asset["szDecimals"])
             except (AttributeError,KeyError,TypeError,ValueError,OverflowError):
                 markets.append(Market(coin,0,0,0,0,"invalid_metadata"))
@@ -393,16 +424,17 @@ async def stream_candles():
                 delay = min(60, delay * 2)
 
 
-def closed_quarter(minutes, coin, start):
-    """Recover only a complete, traded 15m bucket from same-venue 1m bars."""
-    if not isinstance(minutes, list) or len(minutes) != 15 or start % 900000:
+def closed_quarter(minutes, coin, start, interval="1m"):
+    """Recover only a complete, traded 15m bucket from complete same-venue subintervals."""
+    step={"1m":60000,"5m":300000}.get(interval)
+    if not step or not isinstance(minutes, list) or len(minutes) != 900000//step or start % 900000:
         return None
     bars = []
     try:
         for n, item in enumerate(minutes):
-            t = start + n * 60000
-            if (item['s'] != coin or item['i'] != '1m' or
-                    item['t'] != t or item['T'] != t + 59999):
+            t = start + n * step
+            if (item['s'] != coin or item['i'] != interval or
+                    item['t'] != t or item['T'] != t + step - 1):
                 return None
             bar = {k: float(item[k]) for k in 'ohlcv'}
             if not (all(math.isfinite(x) for x in bar.values()) and bar['v'] > 0 and
@@ -481,12 +513,17 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
                     unique[last_closed]=dict(t=last_closed,**bar)
                     _cache_stats["recovered_closed_bars"]+=1
         if single == [] and last_closed not in unique and not history_ready():
-            minutes = await post(session, {"type":"candleSnapshot","req":{
-                "coin":coin,"interval":"1m","startTime":last_closed,"endTime":last_closed+duration-1}})
-            recovered = closed_quarter(minutes, coin, last_closed)
-            if recovered:
-                unique[last_closed] = recovered
-                _cache_stats["complete_minute_recoveries"] += 1
+            counts={}
+            for smaller in ("5m","1m"):
+                parts = await post(session, {"type":"candleSnapshot","req":{
+                    "coin":coin,"interval":smaller,"startTime":last_closed,"endTime":last_closed+duration-1}})
+                counts[smaller]=len(parts) if isinstance(parts,list) else None
+                recovered = closed_quarter(parts, coin, last_closed, smaller)
+                if recovered:
+                    unique[last_closed] = recovered
+                    _cache_stats["complete_"+smaller+"_recoveries"] += 1
+                    break
+            print("Closed slot",coin,last_closed,"sources",counts,"recovered",last_closed in unique,flush=True)
     if history_ready() and last_closed not in unique:
         return _history_cache[key]
     rows = sorted(unique.values(), key=lambda row: row["t"])
@@ -966,6 +1003,7 @@ async def run_cycle() -> None:
             inventory[m.coin] = dict(excluded=reasons,
                 volume_usd=m.notional if math.isfinite(m.notional) else None,
                 oi_usd=m.open_interest if math.isfinite(m.open_interest) else None)
+        log_exclusions(inventory)
         markets = [m for m in markets if not inventory[m.coin]["excluded"]]
         _stream_markets.clear()
         _stream_markets.update(market.coin for market in markets)

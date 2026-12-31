@@ -4,7 +4,7 @@ from contextlib import closing
 import json
 import os
 import re
-import sqlite3
+import prime_db
 import time
 import uuid
 
@@ -16,7 +16,7 @@ def claim(path,code):
     # Stable per-test claim on the sender volume, with a random deep-link ID.
     if not re.fullmatch('[0-9]{4}',code):
         raise ValueError('invalid test')
-    with closing(sqlite3.connect(path,timeout=3)) as db, db:
+    with closing(prime_db.connect(path)) as db, db:
         archive.ensure(db)
         db.execute('CREATE TABLE IF NOT EXISTS phone_tests(code TEXT PRIMARY KEY, id TEXT UNIQUE)')
         ident=uuid.uuid4().hex
@@ -29,7 +29,7 @@ def claim(path,code):
 
 
 def test_record(path,ident,confirm=False):
-    with closing(sqlite3.connect(path,timeout=2)) as db, db:
+    with closing(prime_db.connect(path)) as db, db:
         archive.ensure(db)
         row=db.execute("SELECT payload,status FROM notifications WHERE id=? AND status!='prepared'",
                        (ident,)).fetchone()
@@ -50,7 +50,7 @@ def test_record(path,ident,confirm=False):
 
 
 def status(path,dry,resolved):
-    with closing(sqlite3.connect(path,timeout=2)) as db:
+    with closing(prime_db.connect(path)) as db:
         archive.ensure(db)
         scan=db.execute("SELECT max(at) FROM scans").fetchone()[0] if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='scans'").fetchone() else None
