@@ -15,17 +15,23 @@ def stop_for(rows, side, entry, hourly_atr):
         return None
     d=1 if side=="LONG" else -1
     swing=min(d*float(r["l" if d==1 else "h"]) for r in rows[-6:])
-    risk=max(d*entry-swing+.1*hourly_atr,1.5*hourly_atr,.015*entry)
-    return entry-d*risk if risk<=.03*entry else None
+    risk=max(d*entry-swing+.1*hourly_atr,1.5*hourly_atr)
+    stop=entry-d*risk
+    target=entry+d*4*risk
+    return stop if 0<stop<float("inf") and 0<target<float("inf") and stop!=entry else None
+
+def wide_stop(entry, stop):
+    # Compare prices at the boundary to avoid rounding a 3% distance upward.
+    return stop < entry*.97 or stop > entry*1.03
 
 def valid_levels(s):
     try:
         d={"LONG":1,"SHORT":-1}[s["side"]]
         e=s["entry"]
         risk=d*(e-s["stop"])
-        return (isfinite(e) and e>0 and .015-1e-10<=risk/e<=.03+1e-10
+        return (isfinite(e) and e>0 and 0<risk and 0<s["stop"]<float("inf")
                 and s["quality"]>=8 and s["quality"]<=10
-                and all(isclose(s[f"tp{i}"],e+d*risk*(i+1),rel_tol=1e-9) for i in (1,2,3)))
+                and all(0<s[f"tp{i}"]<float("inf") and isclose(s[f"tp{i}"],e+d*risk*(i+1),rel_tol=1e-9) for i in (1,2,3)))
     except (KeyError,TypeError,ValueError):
         return False
 

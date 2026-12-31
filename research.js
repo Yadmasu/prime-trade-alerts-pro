@@ -39,7 +39,7 @@ const PrimeLab=(()=>{
       const s=confirm(rows.slice(0,i+1),{},h,f,now);
       if(!s.confirmed)continue;
       const d=s.side==='LONG'?1:-1,entry=rows[i+1].o,r=d*(entry-s.stop);
-      if(r/entry<.015||r/entry>.03||Math.abs(entry-s.entry)>Math.min(s.entry*.005,s.a*.35))continue;
+      if(!(entry>0&&r>0&&d*(s.tp1-entry)>0)||Math.abs(entry-s.entry)>Math.min(s.entry*.005,s.a*.35))continue;
       let exit, j=i+1;
       for(;j<=Math.min(i+16,rows.length-1);j++){
         const b=rows[j];

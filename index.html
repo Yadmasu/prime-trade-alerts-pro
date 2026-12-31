@@ -2377,7 +2377,7 @@ function renderHistory(){
           <div class="muted mini">
 
             ENTRY ${fmt(item.entry)} ·
-            SL ${fmt(item.stop)} ·
+            SL ${fmt(item.stop)} ${stopWarning(item)} ·
             TP1 ${fmt(item.tp1)} ·
             TP2 ${fmt(item.tp2)} ·
             TP3 ${fmt(item.tp3)} ·
@@ -3071,7 +3071,7 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),va
   const range=rows=>[Math.max(...rows.map(r=>r.h)),Math.min(...rows.map(r=>r.l))];
   const before=range(h.slice(0,3)),after=range(h.slice(3));
   const trendStructure=after.every((p,i)=>isLong?p>before[i]:p<before[i]);
-  const stop=isLong?Math.min(range(h)[1]-.1*ha,entry-1.5*ha,entry*.985):Math.max(range(h)[0]+.1*ha,entry+1.5*ha,entry*1.015);
+  const stop=isLong?Math.min(range(h)[1]-.1*ha,entry-1.5*ha):Math.max(range(h)[0]+.1*ha,entry+1.5*ha);
   const risk=Math.abs(entry-stop),riskPct=risk/entry,age=clock-(last.t+900000),opening=openingRangeAndVwap(candles15);
   const d=isLong?1:-1;
   let breakout=false,retest=false,aligned=false;
@@ -3103,7 +3103,7 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),va
     clearance:directional&&!(space>0&&space<2*risk),
     breakout:directional&&breakout,
     candle:directional&&a>0&&d*(entry-last.o)>0&&d*(entry-fast.at(-1))>0,
-    risk:directional&&Number.isFinite(riskPct)&&riskPct>=.015-1e-10&&riskPct<=.03+1e-10,
+    risk:directional&&Number.isFinite(riskPct)&&riskPct>0&&stop>0&&entry+d*4*risk>0,
     fresh:end===Math.floor(clock/900000)*900000
   };
   const quality=[checks.trend,checks.cross,checks.breakout,checks.retest,checks.volume,
@@ -3126,7 +3126,7 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
     ['15m EMA9/21 + 1H/4H alignment since breakout',checks.breakout?checks.cross:null],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
     ['Structure break',checks.breakout],['Held level retest',checks.retest],['24h range clearance',checks.clearance],
     ['Directional candle close',checks.candle],
-    ['Risk 1.5%–3%',checks.risk],
+    ['Valid stop and targets',checks.risk],
     ['Fresh 15m candle',checks.fresh],
     ['24h volume ≥ $1M',info?Number(info.notional)>=MIN_24H_NOTIONAL:null],
     ['Open interest ≥ $100K',info?Number(info.openInterest)>=100000:null],
@@ -3145,10 +3145,16 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
   }).join('');
 }
 
+function stopWarning({entry,stop}){
+  return entry>0 && stop>0 && (stop<entry*.97 || stop>entry*1.03)
+    ? '⚠ Risk warning · SL distance exceeds 3%' : '';
+}
+
 function levelGrid(signal={}){
 
   return`
 
+    ${stopWarning(signal) ? '<div class="red" role="status">'+stopWarning(signal)+'</div>' : ''}
     <div class="grid level-grid">
 
       <div class="metric level-card level-entry">
@@ -3431,10 +3437,10 @@ async function validatePrice(info, signal, candles15){
      !Number.isFinite(Number(context.openInterest)*current)||!(Number(context.openInterest)*current>=100000)||!Number.isFinite(averageRange)||averageRange<=0||age<0||age>=entryWindowMs) return false;
   const drift=Math.min(signal.entry*.005,averageRange*.35);
   const execRisk=Math.abs(executable-signal.stop)/executable;
-  if(!(execRisk>=.015-1e-10&&execRisk<=.03+1e-10&&Math.abs(executable-signal.entry)<=drift&&
+  if(!(Number.isFinite(execRisk)&&signal.stop>0&&Math.abs(executable-signal.entry)<=drift&&
       (signal.side==='LONG'?signal.stop<executable&&executable<signal.tp1:signal.tp1<executable&&executable<signal.stop)))return false;
   const liveRisk=Math.abs(current-signal.stop)/current;
-  return liveRisk>=.015-1e-10&&liveRisk<=.03+1e-10&&Math.abs(current-signal.entry)<=drift&&
+  return Number.isFinite(liveRisk)&&signal.stop>0&&Math.abs(current-signal.entry)<=drift&&
     (signal.side==='LONG'?signal.stop<current&&current<signal.tp1:signal.tp1<current&&current<signal.stop);
 }
 
@@ -4815,7 +4821,7 @@ function announceVerified(signal,id){
     const body =
       `${id} ${signal.side} | `+
       `ENTRY ${fmt(signal.entry)} | `+
-      `SL ${fmt(signal.stop)} | `+
+      `SL ${fmt(signal.stop)} ${stopWarning(signal)} | `+
       `TP1 ${fmt(signal.tp1)} | `+
       `TP2 ${fmt(signal.tp2)} | `+
       `TP3 ${fmt(signal.tp3)} | `+

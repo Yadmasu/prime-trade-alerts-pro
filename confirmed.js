@@ -177,7 +177,7 @@ async function openSignal(){
   const stamp=new Date(s.candle+period).toISOString().replace("T"," ").slice(0,16)+" UTC";
   function updateStatus(){
     const state=Date.now()>=Number(s.expires_at||s.candle+period+60000)?"Expired":s.status;
-    byId("time").textContent=[stamp,s.quality&&s.quality+"/10",state].filter(Boolean).join(" · ");
+    byId("time").textContent=[stamp,s.quality&&s.quality+"/10",state,(s.stop<s.entry*.97||s.stop>s.entry*1.03) && "⚠ Risk warning · SL distance exceeds 3%"].filter(Boolean).join(" · ");
   }
   updateStatus();
   if(s.expires_at>Date.now())setTimeout(updateStatus,s.expires_at-Date.now()+10);

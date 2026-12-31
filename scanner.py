@@ -10,7 +10,7 @@ import math
 import os
 import history as cloud_history
 import notification_archive
-from entry_rules import structure_ok, clear_path, valid_levels, stop_for, sequence, complete_frames
+from entry_rules import wide_stop, structure_ok, clear_path, valid_levels, stop_for, sequence, complete_frames
 import sqlite3
 import time
 import uuid
@@ -570,7 +570,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     entry = last["c"]
     stop = stop_for(rows1h,side,entry,atr(rows1h))
     if stop is None:
-        return reject("stop_outside_limit" if structure_ok(rows1h,side) else "hourly_structure")
+        return reject("invalid_stop" if structure_ok(rows1h,side) else "hourly_structure")
     risk = abs(entry - stop)
     if not clear_path(rows1h,side,entry,entry+direction*2*risk):
         return reject("opposing_daily_extreme")
@@ -687,18 +687,14 @@ def fmt(value: float, size_decimals:int) -> str:
 async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
     if not valid_levels(signal):
         return False
-    d = {"LONG":1,"SHORT":-1}.get(signal.get("side"),0)
-    entry,stop=signal["entry"],signal["stop"]
-    risk=d*(entry-stop)
-    if not (entry>0 and .015-1e-10<=risk/entry<=.03+1e-10 and
-            all(math.isclose(signal[f"tp{i}"],entry+d*(i+1)*risk) for i in (1,2,3))):
-        return False
     title = f"PRIME TRADE ALERTS PRO · CONFIRMED · {signal['side']} · {market.coin}"
     body = (
         f"ENTRY {fmt(signal['entry'], market.size_decimals)} | SL {fmt(signal['stop'], market.size_decimals)} | "
         f"TP1 {fmt(signal['tp1'], market.size_decimals)} | TP2 {fmt(signal['tp2'], market.size_decimals)} | "
         f"TP3 {fmt(signal['tp3'], market.size_decimals)} | {signal['quality']}/10 | VOL {signal['volume']:.2f}×"
     )
+    if wide_stop(signal["entry"], signal["stop"]):
+        body += " | Risk warning: SL distance exceeds 3%"
     if "candle" in signal:
         body += " | " + datetime.fromtimestamp(signal["candle"]/1000+900, timezone.utc).strftime("%m-%d %H:%M UTC")
     if DRY_RUN:
@@ -821,7 +817,7 @@ def executable_quote_ok(book, market, signal, now_ms):
         d = {"LONG":1, "SHORT":-1}[signal["side"]]
         price = ask if d == 1 else bid
         risk = d*(price-signal["stop"])/price
-        return (.015-1e-10 <= risk <= .03+1e-10 and d*(signal["tp1"]-price)>0
+        return (0 < signal["stop"] < math.inf and risk > 0 and d*(signal["tp1"]-price)>0
                 and abs(price-signal["entry"]) <= signal["max_drift"])
     except (KeyError,IndexError,TypeError,ValueError,OverflowError):
         return False
@@ -854,8 +850,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             and 100000 <= float(context.get("openInterest") or 0)*current < math.inf
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
             and abs(current - signal["entry"]) <= signal["max_drift"]
-            # Match replay's entry risk bounds even when the quote is within drift.
-            and .015-1e-10 <= abs(current - signal["stop"]) / current <= .03+1e-10
+            and 0 < signal["stop"] < math.inf
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
                  else signal["tp1"] < current < signal["stop"])
         )

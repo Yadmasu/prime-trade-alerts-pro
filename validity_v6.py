@@ -20,7 +20,7 @@ def replay(sig, bars, window, delay):
         entry = b['o']
         risk = d*(entry-sig['stop'])
         if (i*5 >= delay and abs(entry-sig['entry']) <= sig['max_drift']
-                and .015-1e-10 <= risk/entry <= .03+1e-10):
+                and entry > 0 and sig['stop'] > 0 and isfinite(risk) and risk > 0 and d*(sig['tp1']-entry)>0):
             break
         if b['l'] <= min(sig['stop'],sig['tp1']) or b['h'] >= max(sig['stop'],sig['tp1']):
             return 'missed'

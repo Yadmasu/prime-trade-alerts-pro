@@ -10,7 +10,8 @@ def settle(signal, bars, rates, fee_bps=5, slip_bps=5):
     d={'LONG':1,'SHORT':-1}[signal['side']]
     entry=bars[0]['o']
     risk=d*(entry-signal['stop'])
-    if abs(entry-signal['entry'])>signal['max_drift'] or not .015-1e-10<=risk/entry<=.03+1e-10:
+    if abs(entry-signal['entry'])>signal['max_drift'] or not (
+            entry > 0 and signal['stop'] > 0 and 0 < risk < math.inf and d*(signal['tp1']-entry)>0):
         return None
     funding=0
     reason='TIME'

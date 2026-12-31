@@ -58,7 +58,7 @@ async function show(){
   el('stats').textContent=p.closed?p.wins+' wins · '+p.losses+' losses · Net '+p.net_r.toFixed(2)+' R · Costs '+p.cost_r.toFixed(2)+' R · Max drawdown '+p.max_drawdown_r.toFixed(2)+' R':'';
   for(const e of d.provider_accepted){
    const card=document.createElement('article');
-   card.textContent=[e.symbol+' · '+e.side+' · '+new Date(e.confirmed_at??e.at*1000).toISOString()+(e.quality?' · '+e.quality+'/10 · '+e.status:''),'Entry '+e.entry+' · SL '+e.stop,'TP1 '+e.tp1+' · TP2 '+e.tp2+' · TP3 '+e.tp3,e.replay?.outcome.status||'Pending'].join('\n');
+   card.textContent=[e.symbol+' · '+e.side+' · '+new Date(e.confirmed_at??e.at*1000).toISOString()+(e.quality?' · '+e.quality+'/10 · '+e.status:''),'Entry '+e.entry+' · SL '+e.stop+((e.stop<e.entry*.97||e.stop>e.entry*1.03)?' ⚠ Risk warning · SL distance exceeds 3%':''),'TP1 '+e.tp1+' · TP2 '+e.tp2+' · TP3 '+e.tp3,e.replay?.outcome.status||'Pending'].join('\n');
    if(/^[a-f0-9]{32}$/.test(e.chart_id)){
      const link=document.createElement('a');
      link.href='confirmed.html?signal='+e.chart_id;
