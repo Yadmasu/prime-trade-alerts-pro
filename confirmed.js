@@ -121,6 +121,7 @@ async function prepareSharing(signal){
 async function openSignal(){
   const id=new URLSearchParams(location.search).get("signal");requireValue(/^[a-f0-9]{32}$/.test(id||""));
   if(new URLSearchParams(location.search).get('test')==='1'){
+    const proof=new URLSearchParams(location.hash.slice(1)).get('proof');
     const route='api/test-only/'+id;
     const response=await fetch(route,{cache:'no-store'});
     if(!response.ok)throw Error('Test receipt unavailable.');
@@ -140,9 +141,10 @@ async function openSignal(){
     button.onclick=async()=>{
       button.disabled=true;
       try{
-        const saved=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        const saved=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({proof})});
         if(!saved.ok)throw Error();
         display((await saved.json()).status);
+        if(proof)window.history.replaceState(null,'',location.pathname+location.search);
       }catch{button.disabled=false;button.textContent='Retry confirmation';}
     };
     status.append(button,document.createElement('br'),history);

@@ -62,7 +62,7 @@ def read(path,ident=None,before=None):
 
 
 async def start_worker(path,dry=True,resolved=False):
-    import push_control
+    import push_control,apple_push
     token=os.getenv('PUSH_STATUS_TOKEN','')
     if len(token)<32 or os.getenv('PRIME_ORIGIN'):
         return
@@ -70,8 +70,22 @@ async def start_worker(path,dry=True,resolved=False):
         if not hmac.compare_digest(req.headers.get('Authorization','').encode(),('Bearer '+token).encode()):
             raise web.HTTPUnauthorized()
         if req.path=='/push-status':
-            return web.json_response(await asyncio.to_thread(push_control.status,path,dry,resolved))
+            state=await asyncio.to_thread(push_control.status,path,dry,resolved)
+            state['apple']=await asyncio.to_thread(apple_push.config,path)
+            return web.json_response(state)
+        if req.path=='/device':
+            try:
+                data=await req.json()
+                if not isinstance(data,dict): raise ValueError()
+                result=await asyncio.to_thread(apple_push.device,path,data,dry)
+            except (ValueError,TypeError):
+                raise web.HTTPBadRequest()
+            return web.json_response(result)
         if req.path=='/test-only':
+            if req.method=='POST':
+                payload=await req.json()
+                allowed=await asyncio.to_thread(apple_push.confirm,path,req.query.get('id',''),payload.get('proof'))
+                if allowed is False: raise web.HTTPForbidden()
             item=await asyncio.to_thread(push_control.test_record,path,req.query.get('id',''),req.method=='POST')
             if not item:
                 raise web.HTTPNotFound()
@@ -89,6 +103,7 @@ async def start_worker(path,dry=True,resolved=False):
     app=web.Application()
     for route in ('/notifications','/notification'):
         app.router.add_get(route,fetch)
+    app.router.add_post('/device',fetch)
     app.router.add_get('/push-status',fetch)
     app.router.add_get('/test-only',fetch)
     app.router.add_post('/test-only',fetch)
@@ -98,11 +113,11 @@ async def start_worker(path,dry=True,resolved=False):
     return runner
 
 
-async def lookup(path, ident=None, before=None, *, control=None, confirm=False):
+async def lookup(path, ident=None, before=None, *, control=None, confirm=False,payload=None):
     """Called by the authenticated dashboard. Worker volumes are separate."""
     import aiohttp
     token=os.getenv("PUSH_STATUS_TOKEN","")
-    if control not in (None,'push-status','test-only') or (confirm and control!='test-only'):
+    if control not in (None,'push-status','test-only','device') or (confirm and control!='test-only'):
         raise web.HTTPBadRequest()
     if len(token)<32:
         if control=='test-only':
@@ -114,10 +129,12 @@ async def lookup(path, ident=None, before=None, *, control=None, confirm=False):
     route=control or ('notification' if ident else 'notifications')
     params={'id':ident} if ident else {'before':before} if before else {}
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as client:
-            async with client.request('POST' if confirm else 'GET','http://prime-trade-alerts-pro.railway.internal:8092/'+route,
-                                  params=params,headers={'Authorization':'Bearer '+token},
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=14)) as client:
+            async with client.request('POST' if confirm or control=='device' else 'GET','http://prime-trade-alerts-pro.railway.internal:8092/'+route,
+                                  params=params,json=payload,headers={'Authorization':'Bearer '+token},
                                   allow_redirects=False) as response:
+                if response.status==403: raise web.HTTPForbidden()
+                if response.status==400: raise web.HTTPBadRequest()
                 if response.status==404:
                     return None
                 if response.status==200:

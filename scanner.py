@@ -706,7 +706,8 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
             return False
         print(title, body, flush=True)
         return True
-    if not REST_KEY or not IPHONE_SUBSCRIPTION_ID:
+    direct=bool(os.getenv('PUSH_STATUS_TOKEN')) and not os.getenv('PRIME_ORIGIN')
+    if not direct and (not REST_KEY or not IPHONE_SUBSCRIPTION_ID):
         print("Push delivery unavailable: configure the original iPhone subscription and REST key", flush=True)
         return False
     archive=STATE_FILE.with_name("prime-history.sqlite3")
@@ -716,6 +717,14 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
     snapshot=[row for row in rows if signal["first"]<=row["t"]<=signal["candle"]]
     if not await asyncio.to_thread(notification_archive.prepare,archive,signal,snapshot):
         return False
+    if direct:
+        import apple_push
+        if not await verify_fresh_signal(session,market,signal):
+            return False
+        remaining=int(signal['candle']/1000+900+DELIVERY_WINDOW-time.time())
+        if not 0<remaining<=DELIVERY_WINDOW:
+            return False
+        return await asyncio.to_thread(apple_push.signal,archive,signal['chart_id'],title,body,remaining)
     headers = {"Authorization": f"Key {REST_KEY}", "Content-Type": "application/json"}
     payload = {
         "app_id": APP_ID,

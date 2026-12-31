@@ -57,7 +57,8 @@ def install(app,path,origin):
     if u.scheme!='https' or not u.hostname or u.netloc!=(u.hostname+(f':{u.port}' if u.port else '')) or u.path or u.query or u.fragment:
         raise ValueError('Require canonical HTTPS origin')
     accounts=Path(path).with_suffix('.members.sqlite3')
-    connect(accounts).close()
+    with closing(connect(accounts)) as setup_db:
+        print('PRIME single-owner push eligible=',setup_db.execute('SELECT count(*) FROM members').fetchone()[0]==1,flush=True)
     cookie='__Host-prime'
     attempts=[]
     lock=asyncio.Lock()
@@ -105,7 +106,12 @@ def install(app,path,origin):
         confirm=req.method=='POST'
         if confirm and (req.headers.get('Origin')!=origin or req.content_type!='application/json'):
             raise web.HTTPForbidden()
-        item=await notification_archive.lookup(path,req.match_info['ident'],control='test-only',confirm=confirm)
+        body=None
+        if confirm:
+            try: body=await req.json()
+            except ValueError: raise web.HTTPBadRequest()
+            if not isinstance(body,dict): raise web.HTTPBadRequest()
+        item=await notification_archive.lookup(path,req.match_info['ident'],control='test-only',confirm=confirm,payload=body)
         if not item or item.get('kind')!='test':
             raise web.HTTPNotFound()
         return web.json_response(item,headers={'Cache-Control':'no-store'})
@@ -171,6 +177,16 @@ def install(app,path,origin):
             else:
                 if not db.execute("SELECT 1 FROM sessions JOIN members USING(name) WHERE id=? AND plan='preview'",(sid,)).fetchone():
                     raise web.HTTPUnauthorized()
+                if req.path=='/api/device':
+                    # This scanner has a single private destination. Fail closed on shared deployments.
+                    if db.execute("SELECT count(*) FROM members").fetchone()[0]!=1:
+                        raise web.HTTPForbidden()
+                    try: data=await req.json()
+                    except ValueError: raise web.HTTPBadRequest()
+                    if not isinstance(data,dict) or len(json.dumps(data))>4096:
+                        raise web.HTTPBadRequest()
+                    result=await notification_archive.lookup(path,control='device',payload=data)
+                    return web.json_response(result,headers={'Cache-Control':'no-store'})
                 if req.path=='/api/coverage':
                     try:
                         raw=await asyncio.to_thread(Path(path).with_name('scan-coverage.json').read_text)
@@ -199,6 +215,7 @@ def install(app,path,origin):
                 res=web.json_response(dict(data,performance=ledger.stats(events),billing=False))
             res.headers['Cache-Control']='private, no-store'
             return res
+    app.router.add_post('/api/device',session)
     app.router.add_post('/api/login',session)
     app.router.add_post('/api/logout',session)
     app.router.add_post('/api/password',session)
@@ -218,7 +235,7 @@ def install(app,path,origin):
     async def asset(req):
         name=req.path[1:] or 'index.html'
         return web.FileResponse(Path(__file__).parent/name,headers={'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})
-    for name in ('','index.html','locale.js','research.js','ema-cross.js','chart-patterns.js','chart-extras.js','share-card.js','confirmed.html','confirmed.js','manifest.webmanifest','icon.svg','OneSignalSDKWorker.js','account.js','account.html'):
+    for name in ('','index.html','push-device.js','prime-worker.js','locale.js','research.js','ema-cross.js','chart-patterns.js','chart-extras.js','share-card.js','confirmed.html','confirmed.js','manifest.webmanifest','icon.svg','OneSignalSDKWorker.js','account.js','account.html'):
         app.router.add_get('/'+name,asset)
 if __name__=='__main__':
     import sys,getpass

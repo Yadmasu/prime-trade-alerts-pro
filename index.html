@@ -11,27 +11,7 @@
 
 <title>PRIME TRADE ALERTS PRO</title>
 
-<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
-<script>
-window.OneSignalDeferred=window.OneSignalDeferred||[];
-OneSignalDeferred.push(async function(OneSignal){
-  try{
-    await OneSignal.init({
-      appId:"79e44e90-939e-4b66-ab64-4012c91d044a",
-      safari_web_id:"web.onesignal.auto.20cc36d3-e742-47b9-8fc8-37c27a32926f",
-      serviceWorkerPath:new URL("OneSignalSDKWorker.js",document.baseURI).pathname,
-      serviceWorkerParam:{scope:new URL("./",document.baseURI).pathname},
-      notifyButton:{enable:false},
-      allowLocalhostAsSecureOrigin:true
-    });
-    window.YOYOOneSignal=OneSignal;
-    window.dispatchEvent(new Event("yoyo-onesignal-ready"));
-  }catch(error){
-    window.YOYOOneSignalError=error;
-    window.dispatchEvent(new Event("yoyo-onesignal-error"));
-  }
-});
-</script>
+
 
 <style>
 :root{
@@ -1077,7 +1057,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 <div style="padding:12px 0;border-bottom:1px solid #30445e">
 <strong>System health</strong>
 <output id="serverStatus" aria-live="polite"></output><output id="labHealth">Checking this device…</output>
-<span class="muted mini"><a href="./account.html" style="color:#67e8c7">Scanner health and private history</a> · Device delivery unverified</span>
+<span class="muted mini"><a href="./account.html" style="color:#67e8c7">Scanner health and private history</a></span>
 </div>
 <div class="fields">
 <label>Balance · USD<input id="capital" type="number" min="0" inputmode="decimal"></label>
@@ -1279,10 +1259,13 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
 
     <p id="senderStatus" role="status" class="muted mini">Checking alert sender…</p>
     <a href="account.html#notifications" style="color:#67e8c7">Notification History</a>
-    <button id="alertsToggle">ENABLE PUSH ON THIS DEVICE</button>
+    <a href="account.html" id="pushLogin" hidden style="color:#67e8c7">Sign in to PRIME, then return to Markets</a>
+    <button id="alertsToggle" disabled>ENABLE PUSH ON THIS DEVICE</button>
 
+    <button id="unpair" hidden>Disconnect this device</button>
+    <p id="deviceMessage" role="status" class="muted mini" style="overflow-wrap:anywhere">Checking device…</p>
+    <p id="deviceDetail" class="muted mini" style="overflow-wrap:anywhere"></p>
     <p id="alertsStatus" class="muted mini">
-      Checking notification permission on this device.
     </p>
   </div>
 </section>
@@ -1471,6 +1454,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
   PRIME TRADE ALERTS PRO © 2026 · Research only · No automatic execution
 </footer>
 
+<script src="push-device.js"></script>
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="research.js"></script>
 <script src="ema-cross.js"></script>
@@ -4912,139 +4896,16 @@ async function refreshSender(){
     const response=await fetch('/api/push-status',{cache:'no-store',signal:AbortSignal.timeout(6500)});
     if(!response.ok)throw Error();
     const state=await response.json();
-    const ready=state.target_resolved===true&&state.scanner_current===true;
+    const ready=state.apple?.paired===true&&state.scanner_current===true;
     const mode=state.dry_run===true?'DRY RUN · Confirmed pushes paused':
       state.dry_run===false&&ready?'Confirmed push sender enabled':'Sender not ready';
-    output.textContent=mode+' · '+(state.target_resolved?'iPhone target found':'iPhone target unavailable')+
+    output.textContent=mode+' · '+(state.apple?.paired?'iPhone paired':'No verified Railway iPhone')+
       (state.scanner_current?'':' · Scanner stale');
   }catch{output.textContent='Sender status unavailable · Delivery unverified';}
 }
 refreshSender();
 setInterval(refreshSender,60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSender();});
-
-async function syncPushState(){
-
-  const oneSignal =
-    window.YOYOOneSignal;
-
-  const subscription = oneSignal?.User?.PushSubscription;
-  const active = Boolean(oneSignal?.Notifications?.permission && subscription?.optedIn && subscription?.id && subscription?.token);
-
-  $('alertsToggle').textContent =
-    active
-      ? 'DISABLE PUSH ON THIS DEVICE'
-      : 'ENABLE PUSH ON THIS DEVICE';
-
-  $('alertsStatus').textContent =
-    active
-      ? 'Registered on this device · Subscription ending '+subscription.id.slice(-8)
-      : 'Push is not registered on this device. The sender is checked separately.';
-
-  setNotificationState(
-    active,
-    active
-      ? 'DEVICE REGISTERED'
-      : 'DEVICE PUSH OFF'
-  );
-
-}
-
-$('notificationPill').onclick = ()=>{
-  const toggle=$('alertsToggle');
-  toggle.scrollIntoView({behavior:'smooth',block:'center'});
-  toggle.focus({preventScroll:true});
-};
-
-let observedPushSubscription;
-function bindPushSubscription(){
-  const subscription = window.YOYOOneSignal?.User?.PushSubscription;
-  if(subscription && subscription !== observedPushSubscription){
-    subscription.addEventListener('change', syncPushState);
-    observedPushSubscription = subscription;
-  }
-  syncPushState();
-}
-window.addEventListener('yoyo-onesignal-ready', bindPushSubscription);
-
-window.addEventListener(
-  'yoyo-onesignal-error',
-  ()=>{
-    const ios=/iPad|iPhone|iPod/.test(navigator.userAgent);
-    const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
-    $('alertsStatus').textContent=
-      ios&&!standalone
-        ?'On iPhone: Share → Add to Home Screen, open the installed app, then enable notifications.'
-        :'Push service could not start. Reload the app and try again.';
-    setNotificationState(false,'DEVICE UNVERIFIED');
-  }
-);
-
-if(window.YOYOOneSignal){
-  bindPushSubscription();
-}else if(window.YOYOOneSignalError){
-  window.dispatchEvent(new Event('yoyo-onesignal-error'));
-}
-setTimeout(()=>{
-  if(!window.YOYOOneSignal&&!window.YOYOOneSignalError)
-    window.dispatchEvent(new Event('yoyo-onesignal-error'));
-},12000);
-
-$('alertsToggle').onclick =
-async()=>{
-
-  const oneSignal =
-    window.YOYOOneSignal;
-
-  if(!oneSignal){
-    $('alertsStatus').textContent =
-      window.YOYOOneSignalError ? 'Push setup failed. On iPhone install to Home Screen and retry.' : 'Push service is still loading. Try again in a moment.';
-    return;
-  }
-
-  $('alertsToggle').disabled = true;
-
-  try{
-
-    const subscription =
-      oneSignal.User
-        .PushSubscription;
-
-    if(oneSignal.Notifications.permission && subscription.optedIn && subscription.id && subscription.token){
-
-      await subscription.optOut();
-
-    }else{
-
-      await oneSignal.Notifications
-        .requestPermission();
-
-      if(
-        oneSignal.Notifications
-          .permission
-      ){
-        await subscription.optIn();
-      }
-
-    }
-
-    await syncPushState();
-    if(!oneSignal.User.PushSubscription.optedIn){
-      $('alertsStatus').textContent = 'Notifications are not enabled. On iPhone, install to Home Screen, open the installed app and allow notifications.';
-    }
-
-  }catch(error){
-
-    $('alertsStatus').textContent =
-      'On iPhone, add this app to the Home Screen, reopen it, then enable notifications.';
-
-  }finally{
-
-    $('alertsToggle').disabled = false;
-
-  }
-
-};
 
 $('marketTabs')
 .addEventListener(
@@ -5595,8 +5456,7 @@ setInterval(()=>{
   function refreshHealth(){
     const bars=lastSnapshot?.frames?.[0],end=bars?.at(-1)?.t+900000;
     const fresh=Number.isFinite(end)&&end===Math.floor(marketNow()/900000)*900000;
-    const sub=window.YOYOOneSignal?.User?.PushSubscription;
-    const push=sub?.optedIn&&sub?.id&&sub?.token?'Registered':'Unverified';
+    const push=element('notificationPillText').textContent;
     element('labHealth').textContent=[navigator.onLine?'Network online':'Network offline',
       bars?(fresh?'15m data current':'15m data stale'):'15m data unavailable',
       'Push · '+push,'CME and stock feeds disconnected'].join(' · ');
