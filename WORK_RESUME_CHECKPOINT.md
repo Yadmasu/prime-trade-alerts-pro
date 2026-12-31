@@ -7,3 +7,9 @@ The old OneSignal SDK rejects Railway with “Can only be used on: https://yadma
 53 Python tests, 30 subtests and 36 JS tests passed, including local authenticated sender round trip with simulated Apple delivery. No strategy release.
 
 Next verify both production services run the implementation SHA, /api/push-status has apple.publicKey and dry_run true, and the worker is served. Then use the existing installed Railway app, sign in, tap PAIR IPHONE · SEND TEST and confirm from the banner. Verify exact device match and persisted history. Physical iOS receipt still required. Do not enable live alerts pending strategy validation.
+
+## Production verification • 2026-12-31
+
+Both existing Railway services report SUCCESS pinned to 8e8f7f4e2f3a2b1ccb91999aba20b22f27c49ab3 on fix/v6-sequential. Live dashboard, device script, root worker and receipt script matched GitHub byte for byte. Live Apple public key available, single-owner eligibility true, unsigned device check HTTP 401, scanner current, archive ready, dry run true and auto_trade false. Local Chromium activated /prime-worker.js at root scope. No physical iPhone confirmation at this checkpoint.
+
+Next inspect /api/push-status apple.paired (ignore legacy target_resolved), sender logs for Apple push acceptance and receipt confirmation, then confirm DEVICE VERIFIED on the actual iPhone and test record after reopening Notification History. No further reinstall. No automatic fallback to the old GitHub target. Keep the trading and live alert gates closed.
