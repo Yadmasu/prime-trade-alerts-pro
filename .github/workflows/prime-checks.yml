@@ -10,7 +10,7 @@ on:
       - tests/**
       - .github/workflows/prime-checks.yml
   push:
-    branches: [main]
+    branches: [main, fix/v6-sequential]
     paths:
       - scanner.py
       - index.html
