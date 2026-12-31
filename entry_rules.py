@@ -77,7 +77,7 @@ def clear_path(hours, side, entry, target):
 
 
 def sequence(rows, side):
-    """Latest closed six-bar break, first held touch, next bar confirmation only."""
+    """Latest closed six-bar break, first held touch, allow up to three subsequent closes for volume."""
     d = 1 if side == "LONG" else -1
     high, low = ("h", "l") if d == 1 else ("l", "h")
     for j in range(-3, -11, -1):
@@ -87,5 +87,5 @@ def sequence(rows, side):
         if any(d*r["c"] <= level for r in rows[j+1:]):
             return j, False
         touch = next((i for i in range(j+1, -1) if d*rows[i][low] <= level), None)
-        return j, touch == -2
+        return j, touch is not None and -4 <= touch <= -2
     return None, False

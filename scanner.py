@@ -652,7 +652,7 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
         return reject("quality")
 
     return {
-        "quality": quality,
+        "quality": quality, "breakout": rows15[j]["t"],
         "confirmed_at": last["t"]+900000,
         "expires_at": last["t"]+900000+1000*DELIVERY_WINDOW,
         "status": "Active",
@@ -763,7 +763,7 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
     if not (entry>0 and .015-1e-10<=risk/entry<=.03+1e-10 and
             all(math.isclose(signal[f"tp{i}"],entry+d*(i+1)*risk) for i in (1,2,3))):
         return False
-    title = f"PRIME TRADE ALERTS PRO · CONFIRMED · {signal['side']} · {market.coin}"
+    title = f"PRIME TRADE ALERTS PRO · CONFIRMED ENTRY · {signal['side']} · {market.coin}"
     body = (
         f"ENTRY {fmt(signal['entry'], market.size_decimals)} | SL {fmt(signal['stop'], market.size_decimals)} | "
         f"TP1 {fmt(signal['tp1'], market.size_decimals)} | TP2 {fmt(signal['tp2'], market.size_decimals)} | "
