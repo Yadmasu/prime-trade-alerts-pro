@@ -1,0 +1,17 @@
+name: Partial exit research tests
+on:
+  push:
+    branches: [research/v6-partial-exits]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest -v test_partial_exit_research
