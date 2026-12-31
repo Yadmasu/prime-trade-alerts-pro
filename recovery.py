@@ -1,4 +1,5 @@
 """Single-use recovery codes issued after password verification. Store only digests."""
+import prime_db
 import asyncio,hashlib,hmac,secrets,sqlite3,time,re
 from contextlib import closing
 from aiohttp import web
@@ -18,16 +19,20 @@ def install(app,accounts,origin,lock,derive):
             password=data['password']
             if not isinstance(password,str) or not 14<=len(password)<=128:raise ValueError()
         except (ValueError,KeyError,TypeError):raise web.HTTPBadRequest()
-        with closing(sqlite3.connect(accounts,isolation_level=None)) as db:
+        sid=digest(req.cookies.get('__Host-prime',''))
+        async with lock:
+            result=await asyncio.to_thread(change,req.path,sid,now,data,password)
+        return web.json_response(result,headers={'Cache-Control':'no-store'})
+
+    def change(route,sid,now,data,password):
+        with closing(prime_db.connect(accounts,isolation_level=None)) as db:
             db.execute("CREATE TABLE IF NOT EXISTS recovery(name TEXT PRIMARY KEY,code BLOB,expires INTEGER)")
-            if req.path=='/api/code':
-                sid=digest(req.cookies.get('__Host-prime',''))
+            if route=='/api/code':
                 query="""SELECT name,salt,hash FROM members JOIN sessions USING(name)
                     WHERE id=? AND expires>? AND plan='preview'"""
                 row=db.execute(query,(sid,now)).fetchone()
                 if not row:raise web.HTTPUnauthorized()
-                async with lock:
-                    candidate=await asyncio.to_thread(derive,password,row[1])
+                candidate=derive(password,row[1])
                 db.execute('BEGIN IMMEDIATE')
                 if not hmac.compare_digest(candidate,row[2]) or row!=db.execute(query,(sid,int(time.time()))).fetchone():
                     raise web.HTTPUnauthorized()
@@ -39,8 +44,7 @@ def install(app,accounts,origin,lock,derive):
                 if not isinstance(name,str) or not isinstance(code,str) or not re.fullmatch('[A-Za-z0-9_-]{43}',code):
                     raise web.HTTPUnauthorized()
                 salt=secrets.token_bytes(16)
-                async with lock:
-                    new=await asyncio.to_thread(derive,password,salt)
+                new=derive(password,salt)
                 db.execute('BEGIN IMMEDIATE')
                 if not db.execute("DELETE FROM recovery WHERE name=? AND code=? AND expires>?",(name,digest(code),int(time.time()))).rowcount:
                     raise web.HTTPUnauthorized()
@@ -49,6 +53,6 @@ def install(app,accounts,origin,lock,derive):
                 db.execute("DELETE FROM sessions WHERE name=?",(name,))
                 result={}
             db.commit()
-        return web.json_response(result,headers={'Cache-Control':'no-store'})
+        return result
     app.router.add_post('/api/code',handle)
     app.router.add_post('/api/recover',handle)

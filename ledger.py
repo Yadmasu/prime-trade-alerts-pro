@@ -1,10 +1,11 @@
 """Private signal simulations, never broker fills. Run outside the critical scan path."""
+import prime_db
 import asyncio,json,sqlite3,time
 from math import isfinite
 from outcome_store import record_replay
 
 def pending(path):
-    with sqlite3.connect(path) as db:
+    with prime_db.transaction(path) as db:
         tables={x[0] for x in db.execute("select name from sqlite_master where type='table'")}
         if 'accepted' not in tables:
             return []

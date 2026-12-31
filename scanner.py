@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """YOYO 24/7 confirmed-signal scanner for Hyperliquid perpetual markets."""
 from __future__ import annotations
+import prime_db
 
 from contextlib import suppress
 import fcntl
@@ -53,7 +54,7 @@ def request_weight(body):
 
 def reserve_budget(weight, cooldown=0):
     """Atomically account for a rolling minute across cooperating VPS workers."""
-    db = sqlite3.connect(RATE_DB, timeout=10)
+    db = prime_db.connect(RATE_DB)
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -297,7 +298,7 @@ CACHE_DB = STATE_FILE.resolve().with_name("prime-candles.sqlite3")
 
 def disk_history(key, rows=None):
     """Keep a bounded snapshot per market/timeframe across container restarts."""
-    with sqlite3.connect(CACHE_DB, timeout=10) as db:
+    with prime_db.transaction(CACHE_DB) as db:
         db.execute("CREATE TABLE IF NOT EXISTS candles (coin TEXT, interval TEXT, days INTEGER, "
                    "data BLOB, PRIMARY KEY (coin, interval, days))")
         if rows is None:
@@ -392,6 +393,31 @@ async def stream_candles():
                 delay = min(60, delay * 2)
 
 
+def closed_quarter(minutes, coin, start):
+    """Recover only a complete, traded 15m bucket from same-venue 1m bars."""
+    if not isinstance(minutes, list) or len(minutes) != 15 or start % 900000:
+        return None
+    bars = []
+    try:
+        for n, item in enumerate(minutes):
+            t = start + n * 60000
+            if (item['s'] != coin or item['i'] != '1m' or
+                    item['t'] != t or item['T'] != t + 59999):
+                return None
+            bar = {k: float(item[k]) for k in 'ohlcv'}
+            if not (all(math.isfinite(x) for x in bar.values()) and bar['v'] > 0 and
+                    0 < bar['l'] <= min(bar['o'],bar['c']) <= max(bar['o'],bar['c']) <= bar['h']):
+                return None
+            bars.append(bar)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    volume = sum(b['v'] for b in bars)
+    if not math.isfinite(volume):
+        return None
+    return dict(t=start, o=bars[0]['o'], c=bars[-1]['c'], v=volume,
+                h=max(b['h'] for b in bars), l=min(b['l'] for b in bars))
+
+
 async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days: int) -> list[dict]:
     now = int(time.time() * 1000)
     duration = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}[interval]
@@ -454,6 +480,13 @@ async def candles(session: aiohttp.ClientSession, coin: str, interval: str, days
                     0<bar["l"]<=min(bar["o"],bar["c"])<=max(bar["o"],bar["c"])<=bar["h"]):
                     unique[last_closed]=dict(t=last_closed,**bar)
                     _cache_stats["recovered_closed_bars"]+=1
+        if single == [] and last_closed not in unique and not history_ready():
+            minutes = await post(session, {"type":"candleSnapshot","req":{
+                "coin":coin,"interval":"1m","startTime":last_closed,"endTime":last_closed+duration-1}})
+            recovered = closed_quarter(minutes, coin, last_closed)
+            if recovered:
+                unique[last_closed] = recovered
+                _cache_stats["complete_minute_recoveries"] += 1
     if history_ready() and last_closed not in unique:
         return _history_cache[key]
     rows = sorted(unique.values(), key=lambda row: row["t"])
@@ -776,7 +809,7 @@ def load_state() -> dict:
 
 def record_acceptance(key, market, signal):
     """Private service-volume history. Provider acceptance does not prove device delivery."""
-    with sqlite3.connect(STATE_FILE.with_name("prime-history.sqlite3")) as db:
+    with prime_db.transaction(STATE_FILE.with_name("prime-history.sqlite3")) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS accepted (
             event_key TEXT PRIMARY KEY, accepted_at INTEGER, symbol TEXT, signal TEXT)""")
         db.execute("INSERT OR IGNORE INTO accepted VALUES(?,?,?,?)",
@@ -1014,7 +1047,7 @@ async def run_cycle() -> None:
                     _dry_seen.update(state)
                 else:
                     try:
-                        record_acceptance(key,market,signal)
+                        await asyncio.to_thread(record_acceptance,key,market,signal)
                     except (sqlite3.Error,ValueError,TypeError) as error:
                         print(f"History persistence failed: {type(error).__name__}",flush=True)
                     save_state(state)
@@ -1045,7 +1078,7 @@ async def run_cycle() -> None:
         print(f"Recovery deferred={deferred}",flush=True)
         print(f"Candle cache {dict(_cache_stats)}", flush=True)
         try:
-            cloud_history.record_scan(STATE_FILE.with_name("prime-history.sqlite3"),len(markets),deferred,DRY_RUN,candidates)
+            await asyncio.to_thread(cloud_history.record_scan,STATE_FILE.with_name("prime-history.sqlite3"),len(markets),deferred,DRY_RUN,candidates)
             print("Private scan history saved",flush=True)
         except sqlite3.Error as exc:
             print("History unavailable",type(exc).__name__,flush=True)
@@ -1087,13 +1120,13 @@ async def resolve_phone():
 
 
 async def main() -> None:
+    await cloud_history.start(STATE_FILE.with_name("prime-history.sqlite3"))
     await resolve_phone()
     import push_control
     archive_path=STATE_FILE.with_name("prime-history.sqlite3")
     worker=await notification_archive.start_worker(archive_path,DRY_RUN,bool(IPHONE_SUBSCRIPTION_ID and REST_KEY))
     if worker:
         await push_control.controlled_test(archive_path,DRY_RUN,APP_ID,REST_KEY,IPHONE_SUBSCRIPTION_ID,APP_URL)
-    await cloud_history.start(STATE_FILE.with_name("prime-history.sqlite3"))
     if RUN_ONCE:
         await scan_loop()
         return

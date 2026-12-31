@@ -1,16 +1,17 @@
 """Read-only private history. No notification credentials or recipient identifiers."""
-import hmac, os, sqlite3, json, time
+import prime_db
+import asyncio, hmac, os, sqlite3, json, time
 from aiohttp import web
 
 def record_scan(path, markets, deferred, dry, candidates):
-    with sqlite3.connect(path,timeout=1) as db:
+    with prime_db.transaction(path) as db:
         db.execute("CREATE TABLE IF NOT EXISTS scans (at INTEGER PRIMARY KEY, markets INTEGER, deferred INTEGER, dry INTEGER, candidates INTEGER)")
         now=int(time.time())
         db.execute("INSERT OR REPLACE INTO scans VALUES (?,?,?,?,?)",(now,markets,deferred,int(dry),candidates))
         db.execute("DELETE FROM scans WHERE at < ?",(now-604800,))
 
 def latest(path):
-    with sqlite3.connect(path,timeout=1) as db:
+    with prime_db.transaction(path) as db:
         db.row_factory=sqlite3.Row
         tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         scans=[dict(x) for x in db.execute("SELECT * FROM scans ORDER BY at DESC LIMIT 10")] if 'scans' in tables else []
@@ -30,7 +31,7 @@ def application(path,token):
     async def get(request):
         if len(token)<32 or not hmac.compare_digest(request.headers.get("Authorization","").encode(),("Bearer "+token).encode()):
             raise web.HTTPUnauthorized()
-        return web.json_response(latest(path),headers={"Cache-Control":"private, no-store"})
+        return web.json_response(await asyncio.to_thread(latest,path),headers={"Cache-Control":"private, no-store"})
     app=web.Application(client_max_size=8192)
     app.router.add_get("/api/history",get)
     return app
@@ -47,12 +48,13 @@ async def start(path):
     runner=web.AppRunner(app,access_log=None)
     await runner.setup()
     await web.TCPSite(runner,'0.0.0.0',int(os.getenv("PORT","8080"))).start()
+    print("HTTP ready", "history_token_valid=",len(token)>=32,flush=True)
     return runner
 
 
 def receipt(path, chart_id):
     """Only called after portal authentication. Older receipts predate market field."""
-    with sqlite3.connect(path,timeout=1) as db:
+    with prime_db.transaction(path) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accepted'").fetchone():
             return None
         row = db.execute("SELECT symbol,signal FROM accepted WHERE json_extract(signal,'$.chart_id')=? LIMIT 1",

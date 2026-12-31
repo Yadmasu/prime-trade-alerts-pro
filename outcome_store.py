@@ -1,10 +1,11 @@
 """Private replay results, separate from provider acceptance and actual fills."""
+import prime_db
 import sqlite3
 import json
 from outcome_replay import replay
 
 def record_replay(path, event_key, bars, as_of_ms):
-    with sqlite3.connect(path, timeout=5) as db:
+    with prime_db.transaction(path) as db:
         row = db.execute("SELECT accepted_at, signal FROM accepted WHERE event_key=?", (event_key,)).fetchone()
         if row is None:
             raise KeyError("unknown accepted event")
@@ -17,7 +18,7 @@ def record_replay(path, event_key, bars, as_of_ms):
         return result
 
 def read_replay(path, event_key):
-    with sqlite3.connect(path, timeout=5) as db:
+    with prime_db.transaction(path) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='replay_outcomes'").fetchone():
             return None
         row = db.execute("SELECT as_of_ms,result FROM replay_outcomes WHERE event_key=?", (event_key,)).fetchone()

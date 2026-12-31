@@ -1,11 +1,12 @@
 """Invite-only staging. Run python portal.py DB USER to set/reset a password locally."""
+import prime_db
 from aiohttp import web
 from pathlib import Path
 import json,hashlib,hmac,secrets,sqlite3,time,asyncio,re,os
 from contextlib import closing
 
 def connect(path):
-    db=sqlite3.connect(path,isolation_level=None)
+    db=prime_db.connect(path,isolation_level=None)
     db.executescript("""
     CREATE TABLE IF NOT EXISTS members(name TEXT PRIMARY KEY,salt BLOB,hash BLOB,plan TEXT DEFAULT 'preview' CHECK(plan IN ('preview','suspended')));
     CREATE TABLE IF NOT EXISTS access_events(event_id TEXT PRIMARY KEY,name TEXT NOT NULL,revision INTEGER NOT NULL,expires INTEGER,action TEXT NOT NULL,UNIQUE(name,revision));
@@ -67,7 +68,7 @@ def install(app,path,origin):
     recovery.install(app,accounts,origin,lock,derive)
     async def health(req):
         def latest_scan():
-            with closing(sqlite3.connect(path,timeout=2)) as db:
+            with closing(prime_db.connect(path)) as db:
                 db.row_factory=sqlite3.Row
                 if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scans'").fetchone():return None
                 row=db.execute('SELECT at,markets,deferred,dry FROM scans ORDER BY at DESC LIMIT 1').fetchone()
@@ -79,7 +80,7 @@ def install(app,path,origin):
         status='stale' if not scan or not 0<=time.time()-scan['at']<=180 else 'partial' if scan['deferred'] else 'current'
         if scan:
             try:
-                coverage=json.loads(Path(path).with_name("scan-coverage.json").read_text())
+                coverage=json.loads(await asyncio.to_thread(Path(path).with_name("scan-coverage.json").read_text))
                 if abs(scan["at"]-coverage["at_ms"]/1000)<3:
                     markets=coverage["markets"]
                     scan["discovered"]=len(markets)
@@ -93,6 +94,8 @@ def install(app,path,origin):
                         status="partial"
             except (OSError,KeyError,ValueError,TypeError):
                 pass
+        if status=="current" and "data_errors" not in scan:
+            status="partial"
         return web.json_response(dict(status=status,scan=scan,billing=False,now=int(time.time()*1000),
                                       window_s=int(os.getenv("MAX_SIGNAL_AGE_SECONDS","900"))),headers={'Cache-Control':'no-store'})
     app.router.add_get('/api/health',health)
@@ -119,23 +122,15 @@ def install(app,path,origin):
     app.router.add_get('/api/test-only/{ident:[a-f0-9]{32}}',test_only)
     app.router.add_post('/api/test-only/{ident:[a-f0-9]{32}}',test_only)
     def digest(raw): return hashlib.sha256(raw.encode()).digest()
-    async def session(req):
-        if req.method=='POST' and (req.headers.get('Origin')!=origin or req.content_type!='application/json'):
-            raise web.HTTPForbidden()
-        now=int(time.time())
-        sid=digest(req.cookies.get(cookie,''))
-        with closing(sqlite3.connect(accounts,isolation_level=None)) as db:
+    def authorize(route,now,sid,data):
+        with closing(prime_db.connect(accounts,isolation_level=None)) as db:
             db.execute("""UPDATE members SET plan='suspended' WHERE plan='preview' AND
                 (SELECT expires FROM access_events e WHERE e.name=members.name ORDER BY revision DESC LIMIT 1)<=?""",(now,))
             db.execute("DELETE FROM sessions WHERE expires<=? OR name IN (SELECT name FROM members WHERE plan='suspended')",(now,))
-            if req.path in ('/api/login','/api/password'):
-                attempts[:]=[t for t in attempts if t>now-60]
-                if len(attempts)>=12: raise web.HTTPTooManyRequests()
-                attempts.append(now)
+            if route in ('/api/login','/api/password'):
                 try:
-                    data=await req.json()
                     pw=data['password']
-                    if req.path=='/api/password':
+                    if route=='/api/password':
                         owner=db.execute("SELECT name FROM sessions WHERE id=?",(sid,)).fetchone()
                         if not owner: raise web.HTTPUnauthorized()
                         name=owner[0]
@@ -146,13 +141,11 @@ def install(app,path,origin):
                     if not all(isinstance(v,str) and len(v)<=128 for v in (name,pw)): raise ValueError()
                 except (TypeError,KeyError,ValueError): raise web.HTTPBadRequest()
                 row=db.execute("SELECT salt,hash FROM members WHERE name=? AND plan='preview'",(name,)).fetchone()
-                async with lock:
-                    candidate=await asyncio.to_thread(derive,pw,row[0] if row else bytes(16))
+                candidate=derive(pw,row[0] if row else bytes(16))
                 if not row or not hmac.compare_digest(candidate,row[1]): raise web.HTTPUnauthorized()
-                if req.path=='/api/password':
+                if route=='/api/password':
                     salt=secrets.token_bytes(16)
-                    async with lock:
-                        replacement=await asyncio.to_thread(derive,new,salt)
+                    replacement=derive(new,salt)
                     db.execute('BEGIN IMMEDIATE')
                     if not db.execute("""UPDATE members SET salt=?, hash=? WHERE name=? AND hash=? AND plan='preview'
                         AND EXISTS(SELECT 1 FROM sessions WHERE id=? AND expires>?)""",
@@ -163,58 +156,80 @@ def install(app,path,origin):
                     db.commit()
                     res=web.json_response({},headers={'Cache-Control':'no-store'})
                     res.set_cookie(cookie,'',secure=True,httponly=True,samesite='Strict',max_age=0)
-                    return res
+                    return res,None
                 raw=secrets.token_urlsafe(32)
                 db.execute('DELETE FROM sessions WHERE id=?',(sid,))
                 if not db.execute("INSERT INTO sessions SELECT ?,name,? FROM members WHERE name=? AND hash=? AND plan='preview'",(digest(raw),now+3600,name,candidate)).rowcount:
                     raise web.HTTPUnauthorized()
                 res=web.json_response({'billing':False})
                 res.set_cookie(cookie,raw,secure=True,httponly=True,samesite='Strict',max_age=3600)
-            elif req.path=='/api/logout':
+            elif route=='/api/logout':
                 db.execute('DELETE FROM sessions WHERE id=?',(sid,))
                 res=web.json_response({})
                 res.set_cookie(cookie,'',secure=True,httponly=True,samesite='Strict',max_age=0)
             else:
                 if not db.execute("SELECT 1 FROM sessions JOIN members USING(name) WHERE id=? AND plan='preview'",(sid,)).fetchone():
                     raise web.HTTPUnauthorized()
-                if req.path=='/api/device':
+                if route=='/api/device':
                     # This scanner has a single private destination. Fail closed on shared deployments.
                     if db.execute("SELECT count(*) FROM members").fetchone()[0]!=1:
                         raise web.HTTPForbidden()
-                    try: data=await req.json()
-                    except ValueError: raise web.HTTPBadRequest()
-                    if not isinstance(data,dict) or len(json.dumps(data))>4096:
-                        raise web.HTTPBadRequest()
-                    result=await notification_archive.lookup(path,control='device',payload=data)
-                    return web.json_response(result,headers={'Cache-Control':'no-store'})
-                if req.path=='/api/coverage':
-                    try:
-                        raw=await asyncio.to_thread(Path(path).with_name('scan-coverage.json').read_text)
-                        result=scan_feed.feed(json.loads(raw),int(time.time()*1000))
-                    except (ValueError,TypeError,KeyError,OSError):
-                        raise web.HTTPServiceUnavailable()
-                    return web.json_response(result,headers={'Cache-Control':'private, no-store'})
-                if req.path=='/api/notifications':
-                    items=await notification_archive.lookup(path,before=req.query.get('before'))
-                    return web.json_response(items,headers={"Cache-Control":"private, no-store"})
-                if req.path.startswith('/api/receipt/'):
-                    record=await notification_archive.lookup(path,req.match_info["chart_id"])
-                    if record and record.get("status")!="prepared":
-                        item=dict(record["signal"],saved_rows=record.get("candles",[]))
-                        return web.json_response(item,headers={"Cache-Control":"private, no-store"})
-                    item = await asyncio.to_thread(history.receipt, path, req.match_info["chart_id"])
-                    if not item:
-                        raise web.HTTPNotFound()
-                    return web.json_response(item,headers={"Cache-Control":"private, no-store"})
                 access=db.execute("""SELECT expires FROM access_events WHERE name=(SELECT name FROM sessions WHERE id=?)
                                    ORDER BY revision DESC LIMIT 1""",(sid,)).fetchone()
-                data=await asyncio.to_thread(history.latest,path)
-                data["access"]={"plan":"preview","expires":access[0] if access else None}
-                events=data['provider_accepted']
-                for e in events: e.pop('event_key',None)
-                res=web.json_response(dict(data,performance=ledger.stats(events),billing=False))
-            res.headers['Cache-Control']='private, no-store'
-            return res
+                return None,access
+            return res,None
+
+    async def session(req):
+        if req.method=='POST' and (req.headers.get('Origin')!=origin or req.content_type!='application/json'):
+            raise web.HTTPForbidden()
+        now=int(time.time())
+        sid=digest(req.cookies.get(cookie,''))
+        if req.path in ('/api/login','/api/password'):
+            attempts[:]=[t for t in attempts if t>now-60]
+            if len(attempts)>=12: raise web.HTTPTooManyRequests()
+            attempts.append(now)
+            try: data=await req.json()
+            except ValueError: raise web.HTTPBadRequest()
+            async with lock:
+                res,access=await asyncio.to_thread(authorize,req.path,now,sid,data)
+        else:
+            res,access=await asyncio.to_thread(authorize,req.path,now,sid,None)
+        if res is None:
+            if req.path=='/api/device':
+                try: data=await req.json()
+                except ValueError: raise web.HTTPBadRequest()
+                if not isinstance(data,dict) or len(json.dumps(data))>4096:
+                    raise web.HTTPBadRequest()
+                result=await notification_archive.lookup(path,control='device',payload=data)
+                return web.json_response(result,headers={'Cache-Control':'no-store'})
+            if req.path=='/api/coverage':
+                try:
+                    raw=await asyncio.to_thread(Path(path).with_name('scan-coverage.json').read_text)
+                    result=scan_feed.feed(json.loads(raw),int(time.time()*1000))
+                except (ValueError,TypeError,KeyError,OSError):
+                    raise web.HTTPServiceUnavailable()
+                return web.json_response(result,headers={'Cache-Control':'private, no-store'})
+            if req.path=='/api/notifications':
+                items=await notification_archive.lookup(path,before=req.query.get('before'))
+                return web.json_response(items,headers={"Cache-Control":"private, no-store"})
+            if req.path.startswith('/api/receipt/'):
+                record=await notification_archive.lookup(path,req.match_info["chart_id"])
+                if record and record.get("status")!="prepared":
+                    item=dict(record["signal"],saved_rows=record.get("candles",[]))
+                    return web.json_response(item,headers={"Cache-Control":"private, no-store"})
+                item = await asyncio.to_thread(history.receipt, path, req.match_info["chart_id"])
+                if not item:
+                    raise web.HTTPNotFound()
+                return web.json_response(item,headers={"Cache-Control":"private, no-store"})
+            data=await asyncio.to_thread(history.latest,path)
+            if data["scans"]:
+                print("Authenticated dashboard scan_at=",data["scans"][0]["at"],flush=True)
+            data["access"]={"plan":"preview","expires":access[0] if access else None}
+            events=data['provider_accepted']
+            for e in events: e.pop('event_key',None)
+            res=web.json_response(dict(data,performance=ledger.stats(events),billing=False))
+        res.headers['Cache-Control']='private, no-store'
+        return res
     app.router.add_post('/api/device',session)
     app.router.add_post('/api/login',session)
     app.router.add_post('/api/logout',session)

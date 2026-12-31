@@ -1,4 +1,5 @@
 """Persistent chart snapshots for PRIME. No order endpoints or provider credentials."""
+import prime_db
 import asyncio
 from contextlib import closing
 import hmac
@@ -22,7 +23,7 @@ def prepare(path,signal,rows):
         raise ValueError('Chart unavailable')
     raw=json.dumps(dict(signal,kind='confirmed'),allow_nan=False,sort_keys=True)
     snapshot=zlib.compress(json.dumps(rows,allow_nan=False).encode())
-    with closing(sqlite3.connect(path,timeout=2)) as db, db:
+    with closing(prime_db.connect(path)) as db, db:
         ensure(db)
         db.execute("""INSERT OR IGNORE INTO notifications (id,created,payload,candles,status)
                       VALUES (?,?,?,?,'prepared')""",(signal['chart_id'],int(time.time()),raw,snapshot))
@@ -34,13 +35,13 @@ def prepare(path,signal,rows):
 
 
 def acknowledge(path,ident,provider):
-    with closing(sqlite3.connect(path,timeout=2)) as db, db:
+    with closing(prime_db.connect(path)) as db, db:
         db.execute("UPDATE notifications SET status='accepted',provider_id=? WHERE id=? AND status='prepared'",
                    (provider,ident))
 
 
 def read(path,ident=None,before=None):
-    with closing(sqlite3.connect(path,timeout=2)) as db:
+    with closing(prime_db.connect(path)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notifications'").fetchone():
             return None if ident else dict(events=[],before=None)
         if ident:
