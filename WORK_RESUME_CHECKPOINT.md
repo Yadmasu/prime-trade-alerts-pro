@@ -17,3 +17,11 @@ Next inspect /api/push-status apple.paired (ignore legacy target_resolved), send
 ## Header receipt fix from 772e331
 
 User confirmed physical delivery of 3863. A later 6790 replaced it. The highlighted header scrolled to settings and did not open the test. OPEN TEST now opens the latest accepted test in the dashboard. New worker keeps the latest receipt locally for up to 15 minutes of usability. Existing visible notifications can be read when supported. Only device proof plus a user confirmation can pair. 53 Python tests, 30 subtests, 36 JS tests and a local Chromium receipt recovery and cleanup simulation passed. Deploy dashboard only. Keep sender at 8e8f7f4. Next verify physical tap, apple.paired, and reopened history.
+
+## Verified continuation
+
+Physical TEST 2845 receipt and device mapping confirmed in sender logs at 2026-12-31 07:17:38 UTC. Production remains paired, auto_trade false, dry run true. Dashboard is pinned to 2ea9f1073a725d56552a8179ad6977f4390f10ce and sender to 8e8f7f4e2f3a2b1ccb91999aba20b22f27c49ab3.
+
+Two observed production cycles accounted for 397 markets, 141 eligible, 256 excluded, zero deferred and zero data errors in 8.742 and 8.838 seconds. Exclusions preserve liquidity and safety requirements. Four local mobile browser runs opened LONG and SHORT from Notification History after fresh browser/server starts, verifying exact market, five levels and expired status. Physical history reopening remains awaiting user feedback.
+
+Additional frozen-policy holdout is under hold/ with raw native Hyperliquid snapshots for INJ APT WLD TRX UNI BANANA ONDO STRK XLM VVV PAXG PUMP LIT. Run funding.py then ../prime/risk_replay.py fees new=.=events.jsonl from that directory. No strategy deployment.

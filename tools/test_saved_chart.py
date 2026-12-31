@@ -21,9 +21,9 @@ import portal
 import scanner
 
 
-def fixture(folder):
+def fixture(folder,side):
     events=json.loads((folder/'events.json').read_text())
-    symbol,t,s=next(e for e in events if e[2]['volume']>=1.5)
+    symbol,t,s=next(e for e in events if e[2]['volume']>=1.5 and e[2]['side']==side)
     raw=json.loads((folder/(symbol+'15m.json')).read_text())
     rows=[dict(t=r['t'],**{k:float(r[k]) for k in 'ohlcv'}) for r in raw if r['t']<t][-1248:]
     digest=hashlib.sha256(b''.join(struct.pack('>6d',*(r[k] for k in 'tohlcv')) for r in rows))
@@ -32,8 +32,8 @@ def fixture(folder):
     return s,rows
 
 
-async def main(folder):
-    s,rows=fixture(folder)
+async def main(folder,side):
+    s,rows=fixture(folder,side)
     with TemporaryDirectory() as temp,patch.dict(os.environ,PUSH_STATUS_TOKEN=''):
         path=Path(temp)/'test.sqlite3'
         user=dict(name='test',password='temporary test login')
@@ -60,16 +60,29 @@ async def main(folder):
                         else:
                             await request_route.abort()
                     await page.route('**/*',route)
-                    await page.goto(base+'notification.html?id='+s['chart_id'])
+                    await page.goto(base+'account.html#notifications')
+                    link=page.locator('#receipts a').filter(has_text=s['market']+' '+s['side'])
+                    await link.click()
+
                     await page.wait_for_function('document.getElementById("status").hidden || document.querySelector("#status button")')
                     status=await page.locator('#status').text_content()
                     assert await page.locator('#status').is_hidden(),status
                     assert await page.locator('#side').inner_text()=='CONFIRMED '+s['side']
                     assert 'Expired' in await page.locator('#time').inner_text()
-                    print('Verified saved chart and expiry with fresh browser and server',attempt+1)
+                    assert await page.locator('#market').inner_text()==s['market']+' / 15m'
+                    assert await page.locator('#levels dt').all_text_contents()==['ENTRY','SL','TP1','TP2','TP3']
+                    import math
+                    digits=max(0,min(6-s['size_decimals'],4-math.floor(math.log10(s['entry']))))
+                    values=await page.locator('#levels dd').all_text_contents()
+                    for text,k in zip(values,['entry','stop','tp1','tp2','tp3']):
+                        assert abs(float(text)-s[k])<=.51*10**(-digits),(text,k,s[k])
+                    assert await page.locator('#plot').get_attribute('viewBox')
+
+                    print('Verified saved chart and expiry with fresh browser and server',side,attempt+1)
                     await context.close()
             await browser.close()
 
 
 if __name__=='__main__':
-    asyncio.run(main(Path(sys.argv[1])))
+    for side in ('LONG','SHORT'):
+        asyncio.run(main(Path(sys.argv[1]),side))
