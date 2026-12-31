@@ -3113,8 +3113,8 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),va
   if(!opening)failed.push('session data');
   if(quality<8)failed.push('quality below 8');
   const preview=directional&&checks.fresh&&Math.min(entry,stop,entry+d*4*risk)>0?{side,vr,entry,stop,tp1:entry+d*2*risk,tp2:entry+d*3*risk,tp3:entry+d*4*risk}:null;
-  if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.join(', '),checks,quality,preview,time:end};
-  return {...analysis,...opening,...preview,preview,quality,vr,a,riskPct,time:end,candle:last.t,last,confirmed:true,reason:'CONFIRMED',checks};
+  if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.filter(k=>k!=='cross'||checks.breakout).map(k=>k==='cross'?'alignment since breakout':k).join(', '),emaSide:side,checks,quality,preview,time:end};
+  return {...analysis,...opening,...preview,emaSide:side,preview,quality,vr,a,riskPct,time:end,candle:last.t,last,confirmed:true,reason:'CONFIRMED',checks};
 
 }
 
@@ -3123,7 +3123,7 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
   const rows=[
     ['15m + 1H + 4H trend',checks.trend],
     ['Volume ≥ 1.5×',checks.volume],
-    ['EMA9/21 + higher-TF alignment since breakout',checks.cross],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
+    ['15m EMA9/21 + 1H/4H alignment since breakout',checks.breakout?checks.cross:null],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
     ['Structure break',checks.breakout],['Held level retest',checks.retest],['24h range clearance',checks.clearance],
     ['Directional candle close',checks.candle],
     ['Risk 1.5%–3%',checks.risk],
@@ -3135,7 +3135,10 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
 
   const passed=rows.filter(([,v])=>v===true).length;
   const score=Number.isFinite(signal.quality)?signal.quality:'—';
-  $('signalQuality').innerHTML='<div class="quality-item"><span>Weighted quality · '+passed+'/'+rows.length+' checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
+  const direction=signal.emaSide==='LONG'?'BULLISH · 9 > 21':
+    signal.emaSide==='SHORT'?'BEARISH · 9 < 21':signal.emaSide==='MIXED'?'FLAT':'PENDING';
+  const current='<div class="quality-item"><span>Current EMA9/21 · last 15m close</span><b>'+direction+'</b></div>';
+  $('signalQuality').innerHTML=current+'<div class="quality-item"><span>Weighted quality · '+passed+'/'+rows.length+' checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
     const state=value===true?'pass':value===false?'fail':'';
     const text=value===true?'PASS':value===false?'WAIT':'PENDING';
     return `<div class="quality-item ${state}"><span>${esc(label)}</span><b>${text}</b></div>`;
@@ -3301,7 +3304,7 @@ function renderConfirmed(
       risk:'Stop-loss risk',
       volume:'Volume ≥ 1.5×',
       fresh:'Fresh completed 15m candle',
-      cross:'EMA9/21 alignment at breakout',
+      ...(signal.checks?.breakout?{cross:'15m EMA9/21 + 1H/4H alignment since breakout'}:{}),
       breakout:'6-bar structure break',retest:'Held level retest',clearance:'24h high or low before TP1',
       candle:'Directional candle close'
     };

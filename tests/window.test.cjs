@@ -48,3 +48,32 @@ test('Confirmed Signals clears the last selected market and ignores empty feeds'
   assert.equal($('cryptoMarketList').textContent,'No active confirmed signals.');
   assert.match($('marketListStatus').textContent,/0 confirmed/);
 });
+
+test('current EMA direction is informational while breakout alignment is pending',()=>{
+  const panel={};
+  ctx.$=()=>panel;
+  ctx.esc=s=>s;
+  const start=src.indexOf('function renderSignalQuality(');
+  vm.runInNewContext(src.slice(start,src.indexOf('\n}',start)+2),ctx);
+  const bars=series(900000);
+  const check=()=>ctx.confirmEntry(bars,{},series(3600000),series(14400000),close);
+  const result=check();
+  assert.equal(result.emaSide,'LONG');
+  assert.equal(result.checks.breakout,false);
+  assert.equal(result.confirmed,false);
+  ctx.renderSignalQuality(result);
+  assert.match(panel.innerHTML,/BULLISH/);
+  assert.match(panel.innerHTML,/since breakout<\/span><b>PENDING/);
+  for(const r of bars) Object.assign(r,{o:220-r.o,c:220-r.c,h:220-r.l,l:220-r.h});
+  const short=check();
+  assert.equal(short.emaSide,'SHORT');
+  ctx.renderSignalQuality(short);
+  assert.match(panel.innerHTML,/BEARISH/);
+  bars.at(-3).c-=1;
+  bars.at(-3).l-=1;
+  const conflict=check();
+  assert.equal(conflict.checks.breakout,true);
+  assert.equal(conflict.checks.cross,false);
+  ctx.renderSignalQuality(conflict);
+  assert.match(panel.innerHTML,/since breakout<\/span><b>WAIT/);
+});
