@@ -54,7 +54,7 @@ def score(s, bars):
     return result
 
 
-def run(symbol,early=False):
+def run(symbol,early=False,volume=1.5):
     try:
         m,h,f,ht,ft,start = replay_inputs(symbol,END,38)
     except (ValueError,FileNotFoundError) as exc:
@@ -62,10 +62,10 @@ def run(symbol,early=False):
     events = []
     busy = {}
     trades = []
-    with patch.object(scanner,'MIN_VOLUME_RATIO',1.5), patch.object(
+    with patch.object(scanner,'MIN_VOLUME_RATIO',volume), patch.object(
             scanner,'time',SimpleNamespace(time=lambda:t/1000)):
         for i in range(start-11*96 if early else start,len(m)):
-            if scanner.volume_ratio(m[i-20:i+1]) < 1.5:
+            if scanner.volume_ratio(m[i-20:i+1]) < volume:
                 continue
             rows = m[max(0,i-1247):i+1]
             if not any(scanner.sequence(rows,s)[1] for s in ('LONG','SHORT')):
@@ -97,7 +97,12 @@ def run(symbol,early=False):
 
 
 if __name__=='__main__':
-    early = '--early' in sys.argv
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--early', action='store_true')
+    parser.add_argument('--volume', type=float, choices=(1.0,1.2,1.5), default=1.5)
+    parser.add_argument('symbols', nargs='+')
+    args = parser.parse_args()
     with ProcessPoolExecutor(4) as pool:
-        for group in pool.map(partial(run,early=early),sys.argv[2 if early else 1:]):
+        for group in pool.map(partial(run,early=args.early,volume=args.volume),args.symbols):
             print(json.dumps(group),flush=True)
