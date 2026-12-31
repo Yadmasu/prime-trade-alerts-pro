@@ -228,19 +228,31 @@ async function openSignal(){
     return showMarket(s,fallback,"Historical candle fingerprint differs or history is incomplete.");
   }}
   try{
-  byId("market").textContent=s.market+"  /  15m";byId("side").textContent="CONFIRMED "+s.side;byId("side").className=s.side.toLowerCase();
+  const demo=s.kind==="chart_test";
+  byId("market").textContent=s.market+"  /  15m";byId("side").textContent=demo?"TEST ONLY · WAIT · NO TRADE":"CONFIRMED "+s.side;byId("side").className=s.side.toLowerCase();
   const stamp=new Date(s.candle+period).toISOString().replace("T"," ").slice(0,16)+" UTC";
   function updateStatus(){
     const state=Date.now()>=Number(s.expires_at||s.candle+period+60000)?"Expired":s.status;
     byId("time").textContent=[stamp,s.quality&&s.quality+"/10",state].filter(Boolean).join(" · ");
   }
   updateStatus();
+  if(demo){
+    byId("time").textContent=stamp+" · Historical test · 7/10";
+    document.querySelectorAll("[data-share]").forEach(b=>b.hidden=true);
+    byId("exchange").hidden=true;
+    byId("status").textContent="TEST ONLY · Historical WAIT preview. No executable entry.";
+  }
   if(s.expires_at>Date.now())setTimeout(updateStatus,s.expires_at-Date.now()+10);
   for(const [name,color] of [["EMA9",colors.blue],["EMA21",colors.orange],["AVWAP",colors.purple],["ORH / ORL",colors.muted]]){
     const label=document.createElement("span");label.textContent=name;label.style.color=color;byId("legend").append(label);
   }
   document.querySelector("main").hidden=false;
   draw(s,rows); }catch(error){return showMarket(s,rows,"Trade levels or opening-range calculations did not match the saved signal.");}
+  if(s.kind==="chart_test"){
+    byId("status").hidden=false;
+    window.addEventListener("resize",()=>draw(s,rows));
+    return;
+  }
   byId("status").hidden=true;
   byId("exchange").href="https://app.hyperliquid.xyz/trade/"+encodeURIComponent(s.market);
   prepareSharing(s).catch(()=>{byId("shareStatus").textContent="Chart image export unavailable.";});

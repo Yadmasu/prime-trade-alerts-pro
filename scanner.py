@@ -1166,6 +1166,9 @@ async def main() -> None:
     if worker:
         await push_control.controlled_test(archive_path,DRY_RUN,APP_ID,REST_KEY,IPHONE_SUBSCRIPTION_ID,APP_URL)
     if worker and DRY_RUN and os.getenv('PRIME_SENDER_ONLY') == 'true':
+        if os.getenv("PRIME_CHART_TEST_UNTIL"):
+            import chart_test
+            await asyncio.to_thread(chart_test.run,archive_path,DRY_RUN)
         print("Private push and archive ready, duplicate dry scanner disabled",flush=True)
         try:
             await asyncio.Event().wait()
