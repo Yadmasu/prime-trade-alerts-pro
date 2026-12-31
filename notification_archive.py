@@ -21,7 +21,7 @@ def ensure(db):
 def prepare(path,signal,rows):
     if not rows or rows[0]['t']!=signal['first'] or rows[-1]['t']!=signal['candle']:
         raise ValueError('Chart unavailable')
-    raw=json.dumps(dict(signal,kind='confirmed'),allow_nan=False,sort_keys=True)
+    raw=json.dumps(dict(signal,kind=signal.get('kind','confirmed')),allow_nan=False,sort_keys=True)
     snapshot=zlib.compress(json.dumps(rows,allow_nan=False).encode())
     with closing(prime_db.connect(path)) as db, db:
         ensure(db)
@@ -74,6 +74,12 @@ async def start_worker(path,dry=True,resolved=False):
             state=await asyncio.to_thread(push_control.status,path,dry,resolved)
             state['apple']=await asyncio.to_thread(apple_push.config,path)
             return web.json_response(state)
+        if req.path=='/stage':
+            import stages
+            try:
+                return web.json_response(await asyncio.to_thread(stages.receive,path,await req.json()))
+            except (KeyError,ValueError,TypeError,IndexError):
+                raise web.HTTPBadRequest()
         if req.path=='/device':
             try:
                 data=await req.json()
@@ -104,6 +110,7 @@ async def start_worker(path,dry=True,resolved=False):
     app=web.Application()
     for route in ('/notifications','/notification'):
         app.router.add_get(route,fetch)
+    app.router.add_post('/stage',fetch)
     app.router.add_post('/device',fetch)
     app.router.add_get('/push-status',fetch)
     app.router.add_get('/test-only',fetch)
@@ -118,7 +125,7 @@ async def lookup(path, ident=None, before=None, *, control=None, confirm=False,p
     """Called by the authenticated dashboard. Worker volumes are separate."""
     import aiohttp
     token=os.getenv("PUSH_STATUS_TOKEN","")
-    if control not in (None,'push-status','test-only','device') or (confirm and control!='test-only'):
+    if control not in (None,'push-status','test-only','device','stage') or (confirm and control!='test-only'):
         raise web.HTTPBadRequest()
     if len(token)<32:
         if control=='test-only':
@@ -131,7 +138,7 @@ async def lookup(path, ident=None, before=None, *, control=None, confirm=False,p
     params={'id':ident} if ident else {'before':before} if before else {}
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=14)) as client:
-            async with client.request('POST' if confirm or control=='device' else 'GET','http://prime-trade-alerts-pro.railway.internal:8092/'+route,
+            async with client.request('POST' if confirm or control in ('device','stage') else 'GET','http://prime-trade-alerts-pro.railway.internal:8092/'+route,
                                   params=params,json=payload,headers={'Authorization':'Bearer '+token},
                                   allow_redirects=False) as response:
                 if response.status==403: raise web.HTTPForbidden()

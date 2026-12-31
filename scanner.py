@@ -2,6 +2,8 @@
 """YOYO 24/7 confirmed-signal scanner for Hyperliquid perpetual markets."""
 from __future__ import annotations
 import prime_db
+import stages
+_watch_seen = {}
 
 from contextlib import suppress
 import fcntl
@@ -777,6 +779,11 @@ async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict
         print(title, body, flush=True)
         return True
     direct=bool(os.getenv('PUSH_STATUS_TOKEN')) and not os.getenv('PRIME_ORIGIN')
+    if os.getenv('PRIME_ORIGIN') and os.getenv('PUSH_STATUS_TOKEN'):
+        rows=[r for r in _history_cache.get((market.coin,'15m',13),[]) if signal['first']<=r['t']<=signal['candle']]
+        if not rows or not await verify_fresh_signal(session,market,signal):
+            return False
+        return await stages.relay(signal,rows,body)
     if not direct and (not REST_KEY or not IPHONE_SUBSCRIPTION_ID):
         print("Push delivery unavailable: configure the original iPhone subscription and REST key", flush=True)
         return False
@@ -1034,6 +1041,15 @@ async def run_cycle() -> None:
                 deferred += 1
                 diagnostics['deferred_deadline'] += 1
                 return
+            if market.coin=='BTC':
+                print('BTC first gate',dict(gates),flush=True)
+            if os.getenv('EARLY_PUSH')=='true' and os.getenv('PRIME_ORIGIN') and not signal:
+                bars=_history_cache.get((market.coin,'15m',13),[])
+                if bars and not market.exclusions():
+                    try:
+                        await stages.watch(market,bars,_watch_seen)
+                    except Exception as error:
+                        print('Watch relay failed',market.coin,type(error).__name__,flush=True)
             # Carry a verified setup across the next quarter only for 30m validity.
             # Require current closed history and reject any intervening invalidation.
             if DELIVERY_WINDOW > 900:
@@ -1056,7 +1072,7 @@ async def run_cycle() -> None:
                                 del _pending[market.coin]
             if not signal:
                 return
-            key = f"{market.coin}:{signal['side']}:{signal['candle']}"
+            key = f"{market.coin}:{signal['side']}:{signal.get('breakout',signal['candle'])}"
             if key in seen:
                 return
             seen.add(key)
@@ -1166,6 +1182,9 @@ async def main() -> None:
     if worker:
         await push_control.controlled_test(archive_path,DRY_RUN,APP_ID,REST_KEY,IPHONE_SUBSCRIPTION_ID,APP_URL)
     if worker and DRY_RUN and os.getenv('PRIME_SENDER_ONLY') == 'true':
+        if os.getenv('PAIRED_PROBE'):
+            import apple_push
+            await asyncio.to_thread(apple_push.paired_probe,archive_path,os.environ['PAIRED_PROBE'])
         if os.getenv("PRIME_CHART_TEST_UNTIL"):
             import chart_test
             await asyncio.to_thread(chart_test.run,archive_path,DRY_RUN)

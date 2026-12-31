@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 import time
 
+import prime_db
 import requests
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -136,6 +137,12 @@ def confirm(path,ident,proof):
             return None
         if not db.execute("SELECT 1 FROM notifications WHERE id=? AND status='accepted'",(ident,)).fetchone():
             return False
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='probes'").fetchone():
+            challenge=db.execute('SELECT digest FROM probes WHERE id=? AND expires>?',(ident,int(time.time()))).fetchone()
+            if challenge and isinstance(proof,str) and hmac.compare_digest(challenge[0],hashlib.sha256(proof.encode()).hexdigest()):
+                db.execute("UPDATE notifications SET status='receipt confirmed',receipt=? WHERE id=?",(str(int(time.time())),ident))
+                print('Paired probe receipt verified',flush=True)
+                return True
         row=db.execute('SELECT proof FROM apple_device WHERE test_id=? AND started>=? AND pending IS NOT NULL',
                        (ident,int(time.time())-900)).fetchone()
         if not row or not isinstance(proof,str) or not hmac.compare_digest(row[0],hashlib.sha256(proof.encode()).hexdigest()):
@@ -156,3 +163,27 @@ def signal(path,ident,title,body,ttl):
         return False
     archive.acknowledge(path,ident,'apple-webpush')
     return True
+
+
+def paired_probe(path,code):
+    """Single-use receipt challenge. Never overwrite active or pending pairing."""
+    if os.getenv('AUTO_TRADE')!='false' or not re.fullmatch('[0-9]{4}',code):
+        return
+    with closing(prime_db.connect(path)) as db,db:
+        setup(db)
+        target=db.execute('SELECT active FROM apple_device').fetchone()[0]
+        if not target:
+            print('No paired Apple target',flush=True)
+            return
+    item=push_control.claim(path,code)
+    if not item:return
+    ident=item['chart_id']
+    proof=secrets.token_hex(24)
+    with closing(prime_db.connect(path)) as db,db:
+        db.execute('CREATE TABLE IF NOT EXISTS probes(id TEXT PRIMARY KEY,digest TEXT,expires INTEGER)')
+        db.execute('INSERT INTO probes VALUES(?,?,?)',(ident,hashlib.sha256(proof.encode()).hexdigest(),int(time.time())+900))
+        db.execute('INSERT INTO apple_sent VALUES(?)',(ident,))
+    ok=deliver(path,target,dict(id=ident,title=item['title']+' · NO TRADE',
+              body='Tap and select Confirm receipt to verify alert delivery.',proof=proof),900)
+    if ok: archive.acknowledge(path,ident,'apple-webpush')
+    print(item['title'],'provider accepted',ok,flush=True)

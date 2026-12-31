@@ -228,6 +228,13 @@ async function openSignal(){
     return showMarket(s,fallback,"Historical candle fingerprint differs or history is incomplete.");
   }}
   try{
+  if(s.kind==='early'){
+    showMarket(s,rows);
+    byId('side').textContent='EARLY SETUP · '+s.side;
+    byId('status').textContent='EMA 9/21 cross · Watch only. No confirmed entry.';
+    byId('exchange').hidden=true;
+    return;
+  }
   const demo=s.kind==="chart_test";
   byId("market").textContent=s.market+"  /  15m";byId("side").textContent=demo?"TEST ONLY · WAIT · NO TRADE":"CONFIRMED "+s.side;byId("side").className=s.side.toLowerCase();
   const stamp=new Date(s.candle+period).toISOString().replace("T"," ").slice(0,16)+" UTC";

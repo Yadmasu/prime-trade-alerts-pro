@@ -3105,8 +3105,8 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),va
         return true;
       });
     const rest=candles15.slice(j+1,-1);
-    retest=close.slice(j+1).every(x=>d*x>level)&&
-      rest.findIndex(r=>(isLong?r.l:-r.h)<=level)===rest.length-1;
+    const touch=rest.findIndex(r=>(isLong?r.l:-r.h)<=level);
+    retest=close.slice(j+1).every(x=>d*x>level)&&touch>=0&&rest.length-touch<=3;
     break;
   }
   const edge=isLong?Math.max(...candles1h.slice(-24).map(x=>x.h)):Math.min(...candles1h.slice(-24).map(x=>x.l));

@@ -17,7 +17,7 @@ async function notifications(before){
    const link=document.createElement('a');
    link.href=event.signal.kind==='test'?'confirmed.html?test=1&signal='+encodeURIComponent(event.id):'confirmed.html?signal='+encodeURIComponent(event.id);
    link.textContent=[new Date(event.at*1000).toISOString(),event.signal.kind==='test'?(event.signal.title||'TEST ONLY'):
-     event.signal.kind==='chart_test'?event.signal.title:event.signal.market+' '+event.signal.side,event.status].join(' · ');
+     event.signal.kind==='chart_test'?event.signal.title:(event.signal.kind==='early'?'EARLY SETUP · ':'CONFIRMED ENTRY · ')+event.signal.market+' '+event.signal.side,event.status].join(' · ');
    target.append(link,document.createElement('br'));
   }
   if(!target.childElementCount)target.textContent='No saved notifications.';

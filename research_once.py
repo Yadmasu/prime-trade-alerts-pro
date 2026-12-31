@@ -32,6 +32,10 @@ def replay(coin):
             diag=collections.Counter()
             with patch.object(s,'sequence',seq),patch.object(time,'time',return_value=now/1000):
                 sig=s.confirmed_signal(a,b,c,diag)
+            if coin=='BTC' and now==1798709400000:
+                assert early=='SHORT' and vr>=1.5 and not seq(a,'SHORT')[1]
+                assert sig is None and diag['trend_alignment']==1
+                print('BTC regression 04:30 ET passed',name)
             if check:
                 print('BTC51122',datetime.datetime.fromtimestamp(now/1000,datetime.timezone.utc).isoformat(),name,'close',a[-1]['c'],'vr',round(vr,4),'short',seq(a,'SHORT'),'ema9-21',[round(s.ema([r['c'] for r in z],9)[-1]-s.ema([r['c'] for r in z],21)[-1],3) for z in (a,b,c)],dict(diag),early,flush=True)
             if not sig: continue
