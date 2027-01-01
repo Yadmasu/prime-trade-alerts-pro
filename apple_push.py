@@ -165,7 +165,7 @@ def signal(path,ident,title,body,ttl):
     return True
 
 
-def paired_probe(path,code):
+def paired_probe(path,code,side=None):
     """Single-use receipt challenge. Never overwrite active or pending pairing."""
     if os.getenv('AUTO_TRADE')!='false' or not re.fullmatch('[0-9]{4}',code):
         return
@@ -183,7 +183,12 @@ def paired_probe(path,code):
         db.execute('CREATE TABLE IF NOT EXISTS probes(id TEXT PRIMARY KEY,digest TEXT,expires INTEGER)')
         db.execute('INSERT INTO probes VALUES(?,?,?)',(ident,hashlib.sha256(proof.encode()).hexdigest(),int(time.time())+900))
         db.execute('INSERT INTO apple_sent VALUES(?)',(ident,))
-    ok=deliver(path,target,dict(id=ident,title=item['title']+' · NO TRADE',
-              body='Tap and select Confirm receipt to verify alert delivery.',proof=proof),900)
+    title=item['title']+' · NO TRADE'
+    body='Tap and select Confirm receipt to verify alert delivery.'
+    if side in ('LONG','SHORT'):
+        title+=f' · CONFIRMED ENTRY {side}'
+        levels='SL 98 | TP1 104 | TP2 106 | TP3 108' if side=='LONG' else 'SL 102 | TP1 96 | TP2 94 | TP3 92'
+        body='TEST ONLY | ENTRY 100 | '+levels+' | Tap to confirm receipt.'
+    ok=deliver(path,target,dict(id=ident,title=title,body=body,proof=proof),900)
     if ok: archive.acknowledge(path,ident,'apple-webpush')
     print(item['title'],'provider accepted',ok,flush=True)

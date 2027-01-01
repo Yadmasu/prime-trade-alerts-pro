@@ -36,4 +36,4 @@ def feed(report, now):
                 discovered=len(markets),eligible=len(eligible),excluded=excluded,
                 evaluated=evaluated,deferred=deferred,unavailable=unavailable,
                 incomplete_sources=report['directory_errors'],duration_s=report['duration_s'],
-                signals=signals,confirmed=len(signals))
+                setups=[] if stale else report.get('setups',[]),signals=signals,confirmed=len(signals))

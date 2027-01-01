@@ -83,6 +83,7 @@ def install(app,path,origin):
                 coverage=json.loads(await asyncio.to_thread(Path(path).with_name("scan-coverage.json").read_text))
                 if abs(scan["at"]-coverage["at_ms"]/1000)<3:
                     markets=coverage["markets"]
+                    scan["watches"]=len(coverage.get("setups",[]))
                     scan["discovered"]=len(markets)
                     scan["excluded"]=sum(bool(m["excluded"]) for m in markets.values())
                     scan["duration_s"]=coverage["duration_s"]
@@ -105,6 +106,7 @@ def install(app,path,origin):
             raise web.HTTPServiceUnavailable()
         if info.pop("sender_only",False):
             scan=await asyncio.to_thread(latest_scan)
+            info["confirmed_enabled"]=bool(scan and not scan["dry"] and info.get("confirmed_receiver"))
             info["scanner_current"]=bool(scan and 0<=time.time()-scan["at"]<120)
         return web.json_response(info,headers={'Cache-Control':'no-store'})
     async def test_only(req):

@@ -80,12 +80,16 @@ def sequence(rows, side):
     """Latest closed six-bar break, first held touch, allow up to three subsequent closes for volume."""
     d = 1 if side == "LONG" else -1
     high, low = ("h", "l") if d == 1 else ("l", "h")
-    for j in range(-3, -11, -1):
+    pending = None
+    for j in range(-1, -11, -1):
         level = max(d*r[high] for r in rows[j-6:j])
         if d*rows[j]["c"] <= level:
             continue
         if any(d*r["c"] <= level for r in rows[j+1:]):
-            return j, False
+            continue
         touch = next((i for i in range(j+1, -1) if d*rows[i][low] <= level), None)
-        return j, touch is not None and -4 <= touch <= -2
-    return None, False
+        if touch is not None and -4 <= touch <= -2:
+            return j, True
+        if pending is None and (touch is None or touch >= -4):
+            pending = j
+    return pending, False

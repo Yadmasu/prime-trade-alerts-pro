@@ -3,7 +3,9 @@
 from __future__ import annotations
 import prime_db
 import stages
-_watch_seen = {}
+import progression
+_watches = {}
+_watch_ready = False
 
 from contextlib import suppress
 import fcntl
@@ -946,9 +948,17 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
                  else signal["tp1"] < current < signal["stop"])
         )
         minute = int(time.time()//60)
-        return (eligible and await untouched_since_confirmation(session, market, signal)
-                and await check_book(session, market, signal)
-                and int(time.time()//60) == minute
+        if not eligible:
+            signal['_blocked']='live price, drift, age, liquidity or risk'
+            return False
+        if not await untouched_since_confirmation(session, market, signal):
+            signal['_blocked']='1m history incomplete or SL/TP1 touched'
+            return False
+        if not await check_book(session, market, signal):
+            signal['_blocked']='order book age, spread, risk or drift'
+            return False
+        signal.pop('_blocked',None)
+        return (int(time.time()//60) == minute
                 and 0 <= time.time() - signal["candle"] / 1000 - 900 < DELIVERY_WINDOW)
     except Exception as error:
         print(f"Pre-send validation unavailable market={market.coin} error={type(error).__name__}", flush=True)
@@ -980,6 +990,7 @@ async def warm_trend_history(session, markets, remaining=20):
         return
     offset = _warm_cursor % max(len(markets), 1)
     ordered = markets[offset:] + markets[:offset]
+    ordered.sort(key=lambda m:m.coin not in _watches)
     _warm_cursor = offset + 5
     missing = [(m, interval, days) for m in ordered for interval, days in (("1h", 17), ("4h", 45))
                if not has_current_history(m, interval, days)]
@@ -996,7 +1007,14 @@ _scan_offset=0
 SCAN_BUDGET=55
 
 async def run_cycle() -> None:
-    global _scan_offset
+    global _scan_offset, _watches, _watch_ready
+    watch_db=STATE_FILE.with_name('watch-progress.sqlite3')
+    if not _watch_ready and os.getenv('PRIME_ORIGIN'):
+        try:
+            _watches=await progression.recover(watch_db)
+            _watch_ready=True
+        except Exception as exc:
+            print('Watch recovery unavailable',type(exc).__name__,flush=True)
     _directory_errors.clear()
     _cache_stats.clear()
     cycle_start = time.monotonic()
@@ -1049,7 +1067,22 @@ async def run_cycle() -> None:
                 bars=_history_cache.get((market.coin,'15m',13),[])
                 if bars and not market.exclusions():
                     try:
-                        await stages.watch(market,bars,_watch_seen)
+                        stamp=int(time.time()*1000)
+                        side=stages.early(bars,stamp)
+                        prior=_watches.get(market.coin)
+                        if side and _watch_ready and (not prior or prior['candle']!=bars[-1]['t']):
+                            async with asyncio.timeout(max(0,deadline-time.monotonic())):
+                                async with market_slot(semaphore,market):
+                                    hour=await candles(session,market.coin,'1h',17)
+                            if progression.allow(hour,stamp,side,prior):
+                                snap=stages.snapshot(bars,market,side)
+                                if await stages.relay(snap,bars):
+                                    if prior and prior['stage'] not in ('Provider accepted','Expired','Invalidated'):
+                                        prior.update(stage='Invalidated',missing=['new EMA cross'])
+                                        await asyncio.to_thread(progression.save,watch_db,prior)
+                                    item=progression.watch(snap,int(time.time()*1000))
+                                    _watches[market.coin]=item
+                                    await asyncio.to_thread(progression.save,watch_db,item)
                     except Exception as error:
                         print('Watch relay failed',market.coin,type(error).__name__,flush=True)
             # Carry a verified setup across the next quarter only for 30m validity.
@@ -1078,7 +1111,10 @@ async def run_cycle() -> None:
             if key in seen:
                 return
             seen.add(key)
+            info=inventory[market.coin]
+            info.update(side=signal['side'],quality=signal['quality'],delivery='Live verification')
             if key in state:
+                info['delivery']='Dry run' if DRY_RUN else 'Provider accepted'
                 # Never resend. Recheck a previously accepted entry before displaying it.
                 if not DRY_RUN and valid_levels(signal):
                     try:
@@ -1092,7 +1128,9 @@ async def run_cycle() -> None:
             try:
                 print(f"Alert attempt market={market.coin} candle_close_to_attempt_s={time.time() - signal['candle'] / 1000 - 900:.3f}", flush=True)
                 if not await send_push(session, market, signal):
+                    info['failure']=[signal.pop('_blocked','sender did not accept')]
                     return
+                info['delivery']='Dry run' if DRY_RUN else 'Provider accepted'
                 _pending.pop(market.coin, None)
                 sent += 1
                 if not DRY_RUN and valid_levels(signal):
@@ -1109,6 +1147,7 @@ async def run_cycle() -> None:
                     save_state(state)
                     print(f"Accepted market={market.coin} latency_s={time.time() - signal['candle'] / 1000 - 900:.1f}", flush=True)
             except Exception as error:
+                info["failure"]=["delivery error: "+type(error).__name__]
                 print(f"Alert delivery failed market={market.coin} error={type(error).__name__}", flush=True)
 
         # Ready stream-backed markets must not queue behind historical REST recovery.
@@ -1119,11 +1158,25 @@ async def run_cycle() -> None:
                                     not has_current_history(m, "4h", 45)))
         await asyncio.gather(*(scan_and_dispatch(market) for market in markets))
         _scan_offset=(offset+max(1,len(markets)-deferred)) if deferred else 0
+        progress=[]
+        stamp=int(time.time()*1000)
+        for coin,w in list(_watches.items()):
+            try:
+                progression.advance(w,_history_cache,inventory,stamp)
+                await asyncio.to_thread(progression.save,watch_db,w)
+                if w['stage']=='Expired':
+                    del _watches[coin]
+                elif w['stage'] not in ('Provider accepted','Invalidated'):
+                    progress.append(w)
+                elif stamp>=w['candle']+progression.Q+progression.LIFE:
+                    del _watches[coin]
+            except Exception as exc:
+                print('Watch update failed',coin,type(exc).__name__,flush=True)
         elapsed = time.monotonic()-cycle_start
         report = dict(at_ms=int(time.time()*1000),duration_s=round(elapsed,3),
                       directory_errors=list(_directory_errors),eligible=len(markets),
                       deferred=deferred,dry=DRY_RUN,markets=inventory,
-                      window_s=DELIVERY_WINDOW,signals=list(active.values()))
+                      window_s=DELIVERY_WINDOW,setups=progress,signals=list(active.values()))
         try:
             path = STATE_FILE.with_name("scan-coverage.json")
             temp = path.with_suffix(".tmp")
@@ -1184,6 +1237,14 @@ async def main() -> None:
     if worker:
         await push_control.controlled_test(archive_path,DRY_RUN,APP_ID,REST_KEY,IPHONE_SUBSCRIPTION_ID,APP_URL)
     if worker and DRY_RUN and os.getenv('PRIME_SENDER_ONLY') == 'true':
+        until=os.getenv('ENTRY_PROBE_UNTIL','0')
+        if until.isdigit() and 0<int(until)-time.time()<=1200:
+            import apple_push
+            for code,side in [('6142','LONG'),('6143','SHORT')]:
+                try:
+                    await asyncio.to_thread(apple_push.paired_probe,archive_path,code,side)
+                except Exception as exc:
+                    print('Probe failed',side,type(exc).__name__,flush=True)
         if os.getenv('PAIRED_PROBE'):
             import apple_push
             await asyncio.to_thread(apple_push.paired_probe,archive_path,os.environ['PAIRED_PROBE'])

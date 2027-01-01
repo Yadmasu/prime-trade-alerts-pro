@@ -54,7 +54,7 @@ def status(path,dry,resolved):
         archive.ensure(db)
         scan=db.execute("SELECT max(at) FROM scans").fetchone()[0] if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='scans'").fetchone() else None
-        return dict(dry_run=dry, target_resolved=resolved,
+        return dict(confirmed_receiver=os.getenv("ALERTS_VERIFIED")=="true",dry_run=dry, target_resolved=resolved,
                     sender_only=dry and os.getenv("PRIME_SENDER_ONLY")=="true", scanner_current=bool(
             scan and 0<=time.time()-scan<180),auto_trade=os.getenv('AUTO_TRADE')!='false',
             archive_ready=True)

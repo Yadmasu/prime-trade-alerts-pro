@@ -1921,6 +1921,18 @@ async function renderConfirmedFeed(query,revision){
       data.evaluated+'/'+data.eligible+' eligible evaluated · '+data.deferred+' deferred · '+
       Object.keys(data.unavailable).length+' unavailable · '+active.length+' confirmed';
     if(!matching.length)list.textContent=active.length?'No confirmed signals match this filter.':'No active confirmed signals.';
+    for(const w of data.setups||[]){
+      if(!w.market.toUpperCase().includes(query)||!inCategory({id:w.market}))continue;
+      const row=document.createElement('div');
+      row.style.cssText='padding:10px 8px;line-height:1.5;white-space:normal';
+      const label=document.createElement('strong');
+      label.textContent=w.market+' · '+w.side+' · WATCH ONLY';
+      const details=document.createElement('div');
+      details.textContent=w.stage+' · provisional '+(w.quality==null?'pending':w.quality+'/10')+
+        (w.missing.length?' · Waiting for '+w.missing.join(', '):'');
+      row.append(label,details);
+      list.append(row);
+    }
     for(const s of matching){
       const button=document.createElement('button');
       button.type='button';
@@ -4954,7 +4966,7 @@ async function refreshSender(){
     if(!response.ok)throw Error();
     const state=await response.json();
     const ready=state.apple?.paired===true&&state.scanner_current===true;
-    const mode=state.dry_run===true?'DRY RUN · Confirmed pushes paused':
+    const mode=state.confirmed_enabled===true&&ready?'Confirmed push sender enabled':state.dry_run===true?'DRY RUN · Confirmed pushes paused':
       state.dry_run===false&&ready?'Confirmed push sender enabled':'Sender not ready';
     output.textContent=mode+' · '+(state.apple?.paired?'iPhone paired':'No verified Railway iPhone')+
       (state.scanner_current?'':' · Scanner stale');
