@@ -109,7 +109,7 @@ s.MIN_VOLUME_RATIO=1.2
 def replay(coin):
     m,h,f=[fetch(coin,k,n,END) for k,n in [('15m',49),('1h',55),('4h',85)]]
     for rows,step,size in [(m,900000,48*96),(h,3600000,52*24),(f,14400000,80*6)]:
-        assert len(rows)>=size and rows[-1]['t']==END-step
+        assert len(rows)>=size and rows[-1]['t']==END//step*step-step,(step,len(rows),rows[-1]['t'])
         assert all(y['t']-x['t']==step for x,y in zip(rows,rows[1:]))
     hh=[x['t']+3600000 for x in h]
     ff=[x['t']+14400000 for x in f]
