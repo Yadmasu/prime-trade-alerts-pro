@@ -1049,7 +1049,16 @@ async def run_cycle() -> None:
                 bars=_history_cache.get((market.coin,'15m',13),[])
                 if bars and not market.exclusions():
                     try:
-                        await stages.watch(market,bars,_watch_seen)
+                        # Early push requires a fresh, directionally aligned hourly trend.
+                        # Keep confirmed entry logic and market eligibility independent.
+                        hours = _history_cache.get((market.coin, '1h', 17), [])
+                        side = stages.early(bars, int(time.time()*1000))
+                        if side and len(hours) >= 110 and has_current_history(market, '1h', 17):
+                            if all(b['t']-a['t']==3600000 for a,b in zip(hours,hours[1:])):
+                                closes = [r['c'] for r in hours]
+                                fast, slow = ema(closes,9)[-1], ema(closes,21)[-1]
+                                if (side == 'LONG' and fast > slow) or (side == 'SHORT' and fast < slow):
+                                    await stages.watch(market,bars,_watch_seen)
                     except Exception as error:
                         print('Watch relay failed',market.coin,type(error).__name__,flush=True)
             # Carry a verified setup across the next quarter only for 30m validity.
