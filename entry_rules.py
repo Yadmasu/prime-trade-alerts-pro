@@ -1,5 +1,5 @@
 """Closed bars only. Pure validation for alerts and historical replay."""
-from math import isfinite, isclose
+from math import isfinite
 
 def structure_ok(rows, side):
     # Each of the last two 3-hour ranges must advance in both dimensions.
@@ -15,19 +15,49 @@ def stop_for(rows, side, entry, hourly_atr):
         return None
     d=1 if side=="LONG" else -1
     swing=min(d*float(r["l" if d==1 else "h"]) for r in rows[-6:])
-    risk=max(d*entry-swing+.1*hourly_atr,1.5*hourly_atr,.015*entry)
-    return entry-d*risk if risk<=.03*entry else None
+    risk=max(d*entry-swing+.1*hourly_atr,1.5*hourly_atr)
+    stop = entry-d*risk
+    return stop if isfinite(stop) and stop>0 else None
+
+def covers_costs(side, entry, target, per_side=.001):
+    d = {"LONG":1,"SHORT":-1}[side]
+    return (0 < entry < float("inf") and 0 < target < float("inf")
+            and d*(target-entry) > per_side*(target+entry))
+
 
 def valid_levels(s):
     try:
-        d={"LONG":1,"SHORT":-1}[s["side"]]
-        e=s["entry"]
-        risk=d*(e-s["stop"])
-        return (isfinite(e) and e>0 and .015-1e-10<=risk/e<=.03+1e-10
-                and s["quality"]>=8 and s["quality"]<=10
-                and all(isclose(s[f"tp{i}"],e+d*risk*(i+1),rel_tol=1e-9) for i in (1,2,3)))
+        d = {"LONG":1,"SHORT":-1}[s["side"]]
+        levels = [s[k] for k in ("stop","entry","tp1","tp2","tp3")]
+        return (8 <= s["quality"] <= 10
+                and all(isfinite(v) and v>0 for v in levels)
+                and all(d*(b-a)>0 for a,b in zip(levels,levels[1:]))
+                and covers_costs(s["side"],s["entry"],s["tp1"]))
     except (KeyError,TypeError,ValueError):
         return False
+
+
+def structural_targets(m,h,f,side,entry,h_atr,f_atr):
+    """Match dashboard pivot windows. A nearby obstacle cannot be skipped for cost."""
+    d = {"LONG":1,"SHORT":-1}[side]
+    key = "h" if d==1 else "l"
+    spacing = .15*h_atr
+    cap = min(2*f_atr,1.5*max(r["h"]-r["l"] for r in f[-6:]))
+    if not (spacing>0 and cap>0):
+        return []
+    points = [max(d*r[key] for r in h[-24:])]
+    for bars in (m[-96:],h[-168:],f[-180:]):
+        v = [d*r[key] for r in bars]
+        points.extend(v[i] for i in range(2,len(v)-2)
+                      if v[i]>max(v[i-2],v[i-1]) and v[i]>=max(v[i+1],v[i+2]))
+    zones = []
+    for level in sorted(points):
+        if 0<level-d*entry<=cap and (not zones or level-d*zones[-1]>spacing):
+            zones.append(d*level)
+            if len(zones)==3:
+                break
+    return zones
+
 
 def retest_level(rows, side, slow=None):
     """Six-bar extreme, closed breakout, separate holding retest, then fresh break."""
@@ -78,6 +108,10 @@ def clear_path(hours, side, entry, target):
 
 def sequence(rows, side):
     """Latest closed six-bar break, first held touch, allow up to three subsequent closes for volume."""
+    if len(rows)<16 or side not in ("LONG","SHORT"):
+        return None,False
+    if any(b["t"]-a["t"]!=900000 for a,b in zip(rows[-16:],rows[-15:])):
+        return None,False
     d = 1 if side == "LONG" else -1
     high, low = ("h", "l") if d == 1 else ("l", "h")
     for j in range(-3, -11, -1):
@@ -89,3 +123,4 @@ def sequence(rows, side):
         touch = next((i for i in range(j+1, -1) if d*rows[i][low] <= level), None)
         return j, touch is not None and -4 <= touch <= -2
     return None, False
+

@@ -6,8 +6,8 @@ const PrimeLab=(()=>{
     const budget=balance*percent/100, distance=Math.abs(entry-stop),d=Math.sign(entry-stop);
     const cost=multiplier*(distance+entry*costBps/10000);
     const units=whole?Math.floor(budget/cost):Math.floor(budget/cost*1e8)/1e8;
-    const targets=[2,3,4].map(n=>entry+d*n*distance);
-    if(!units||targets.some(x=>x<=0)||!Number.isFinite(units))throw Error('No valid size or targets within budget.');
+    const targets=[]; // Manual sizing has no market history.
+    if(!units||!Number.isFinite(units))throw Error('No valid size within budget.');
     return {units,loss:units*cost,targets,side:d>0?'LONG':'SHORT'};
   }
   function note(lang,s){
@@ -18,11 +18,13 @@ const PrimeLab=(()=>{
   }
   function held(rows,slow,long){
     const d=long?1:-1, high=long?'h':'l',low=long?'l':'h';
-    for(let j=rows.length-3;j>=rows.length-5;j--){
+    if(rows.length<16)return false;
+    for(let j=rows.length-3;j>=rows.length-10;j--){
       const edge=Math.max(...rows.slice(j-6,j).map(b=>d*b[high]));
       if(d*rows[j].c<=edge)continue;
       const rest=rows.slice(j+1,-1);
-      return rest.every(b=>d*b.c>edge)&&rest.some((b,i)=>d*b[low]<=edge&&d*b[low]<=d*slow[j+i+1]&&d*slow[j+i+1]<d*b.c);
+      const touch=rest.findIndex(b=>d*b[low]<=edge);
+      return rows.slice(j+1).every(b=>d*b.c>edge)&&touch>=0&&rest.length-touch<=3;
     }
     return false;
   }
@@ -39,7 +41,7 @@ const PrimeLab=(()=>{
       const s=confirm(rows.slice(0,i+1),{},h,f,now);
       if(!s.confirmed)continue;
       const d=s.side==='LONG'?1:-1,entry=rows[i+1].o,r=d*(entry-s.stop);
-      if(r/entry<.015||r/entry>.03||Math.abs(entry-s.entry)>Math.min(s.entry*.005,s.a*.35))continue;
+      if(!(entry>0&&s.stop>0&&r>0&&d*(s.tp1-entry)>(s.tp1+entry)*bps/20000)||Math.abs(entry-s.entry)>Math.min(s.entry*.005,s.a*.35))continue;
       let exit, j=i+1;
       for(;j<=Math.min(i+16,rows.length-1);j++){
         const b=rows[j];
@@ -48,8 +50,8 @@ const PrimeLab=(()=>{
         if(j===i+16)exit=b.c;
       }
       if(exit===undefined)break;
-      const result=(d*(exit-entry)-entry*bps/10000)/r;
-      trades++; wins+=Number(result>0); net+=result; losses+=Number(result<0); fees+=entry*bps/10000/r; peak=Math.max(peak,net); drawdown=Math.max(drawdown,peak-net); i=Math.min(i+16,j);
+      const result=(d*(exit-entry)-(entry+exit)*bps/20000)/r;
+      trades++; wins+=Number(result>0); net+=result; losses+=Number(result<0); fees+=(entry+exit)*bps/20000/r; peak=Math.max(peak,net); drawdown=Math.max(drawdown,peak-net); i=Math.min(i+16,j);
     }
     return {tested,trades,wins,net,losses,fees,drawdown};
   }

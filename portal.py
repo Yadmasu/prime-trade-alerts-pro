@@ -97,6 +97,7 @@ def install(app,path,origin):
         if status=="current" and "data_errors" not in scan:
             status="partial"
         return web.json_response(dict(status=status,scan=scan,billing=False,now=int(time.time()*1000),
+                                      volume_ratio=max(1.0,float(os.getenv("MIN_VOLUME_RATIO","1.5"))),
                                       window_s=int(os.getenv("MAX_SIGNAL_AGE_SECONDS","900"))),headers={'Cache-Control':'no-store'})
     app.router.add_get('/api/health',health)
     async def push_status(req):

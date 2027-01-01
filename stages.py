@@ -14,6 +14,27 @@ def early(rows, now):
     if a[-2]<=b[-2] and a[-1]>b[-1]: return 'LONG'
     if a[-2]>=b[-2] and a[-1]<b[-1]: return 'SHORT'
 
+def aligned_watch(rows,hours,now):
+    from scanner import ema
+    side = early(rows,now)
+    if not side or not hours or len(hours)<110:
+        return None
+    if not valid_hour(hours,now):
+        return None
+    prices = [r["c"] for r in hours]
+    d = 1 if side=="LONG" else -1
+    if d*prices[-1] > d*ema(prices,9)[-1] > d*ema(prices,21)[-1]:
+        return side
+
+
+def valid_hour(hours,now):
+    return (hours[-1]["t"] == (now//3600000-1)*3600000
+            and all(b["t"]-a["t"]==3600000 for a,b in zip(hours,hours[1:]))
+            and all(all(math.isfinite(r[k]) for k in "ohlcv") and
+                    0<r["l"]<=min(r["o"],r["c"])<=max(r["o"],r["c"])<=r["h"]
+                    and r["v"]>=0 for r in hours))
+
+
 def snapshot(rows, market, side):
     import hashlib,struct
     stamp=rows[-1]['t']
@@ -38,10 +59,10 @@ def receive(path,data):
     if not 0<ttl<=900:return False
     if watch:
         from scanner import Market
-        if os.getenv('EARLY_PUSH')!='true' or early(rows,now)!=side:return False
+        if os.getenv('EARLY_PUSH')!='true' or aligned_watch(rows,data.get("hours",[]),now)!=side:return False
         if s!=snapshot(rows,Market(coin,0,0,s['size_decimals']),side):return False
         title=f'PRIME · EARLY SETUP · {side} · {coin}'
-        body='15m EMA 9/21 cross · WATCH ONLY · Wait for confirmed entry.'
+        body='15m EMA 9/21 cross · 1H aligned · WATCH ONLY · Wait for confirmed entry.'
     else:
         if os.getenv('ALERTS_VERIFIED')!='true' or not valid_levels(s) or s.get('status')!='Active':return False
         ttl=min(ttl,int((s['expires_at']-now)/1000))
@@ -53,13 +74,14 @@ def receive(path,data):
     print(title,'accepted=',ok,flush=True)
     return ok
 
-async def relay(signal,rows,body=''):
+async def relay(signal,rows,body='',hours=None):
     import notification_archive
-    return bool(await notification_archive.lookup(None,control='stage',payload=dict(signal=signal,rows=rows,body=body)))
+    return bool(await notification_archive.lookup(None,control='stage',payload=dict(signal=signal,rows=rows,body=body,hours=hours)))
 
-async def watch(market,rows,seen):
+async def watch(market,rows,seen,hours=()):
     import time
-    side=early(rows,int(time.time()*1000))
+    side=aligned_watch(rows,hours,int(time.time()*1000))
     if not side or seen.get(market.coin)==rows[-1]['t']:return
-    if await relay(snapshot(rows,market,side),rows):
+    if await relay(snapshot(rows,market,side),rows,hours=hours):
         seen[market.coin]=rows[-1]['t']
+

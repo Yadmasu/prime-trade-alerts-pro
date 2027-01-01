@@ -51,6 +51,9 @@ class ScannerTests(unittest.TestCase):
                 for j,delta in [(-3,.4),(-2,.2)]:
                     px=100+direction*delta
                     rows[j].update(c=px,h=max(px,100.1),l=min(px,99.9))
+                self.assertIsNone(scanner.confirmed_signal(rows,h,f))  # no forward pivots
+                for j,delta in [(-32,.24),(-26,.36),(-20,.5)]:
+                    f[j]["h" if direction==1 else "l"]=price+direction*delta
                 signal = scanner.confirmed_signal(rows,h,f)
                 self.assertIsNotNone(signal)
                 self.assertEqual(signal["side"], side)

@@ -15,7 +15,7 @@ def snapshot():
 def test_active_signal_needs_accepted_current_checks():
     assert feed(snapshot(),NOW)['confirmed']==1
     for changes in (dict(verified_ms=NOW-60000),dict(status='Missed'),dict(quality=7),
-                    dict(tp3=107),dict(expires_at=CLOSE+300000),dict(candle=CLOSE),
+                    dict(tp3=106),dict(tp1=100.1),dict(expires_at=CLOSE+300000),dict(candle=CLOSE),
                     dict(confirmed_at=NOW+1),dict(verified_ms=NOW+5)):
         data=snapshot()
         data['signals'][0].update(changes)

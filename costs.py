@@ -1,5 +1,6 @@
 """Per-unit OHLC simulation. No account position or trade fills inferred."""
 import math
+from entry_rules import covers_costs
 
 def settle(signal, bars, rates, fee_bps=5, slip_bps=5):
     """Enter next open. Stop wins ties. Charge through exit bar opening.
@@ -10,7 +11,9 @@ def settle(signal, bars, rates, fee_bps=5, slip_bps=5):
     d={'LONG':1,'SHORT':-1}[signal['side']]
     entry=bars[0]['o']
     risk=d*(entry-signal['stop'])
-    if abs(entry-signal['entry'])>signal['max_drift'] or not .015-1e-10<=risk/entry<=.03+1e-10:
+    if abs(entry-signal['entry'])>signal['max_drift'] or risk<=0 or signal["stop"]<=0:
+        return None
+    if not covers_costs(signal["side"],entry,signal["tp1"],(fee_bps+slip_bps)/10000):
         return None
     funding=0
     reason='TIME'

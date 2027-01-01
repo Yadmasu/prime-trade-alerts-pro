@@ -3,6 +3,7 @@
 from __future__ import annotations
 import prime_db
 import stages
+from entry_rules import structural_targets, covers_costs
 _watch_seen = {}
 
 from contextlib import suppress
@@ -600,16 +601,21 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     if opening is None:
         return reject('session_opening_range_unavailable')
     orh, orl, anchored_vwap = opening
-    long_aligned = (ema9_15[-1] > ema21_15[-1] and
-                    rows1h[-1]["c"] > ema9_1h[-1] > ema21_1h[-1] and
-                    rows4h[-1]["c"] > ema9_4h[-1] > ema21_4h[-1])
-    short_aligned = (ema9_15[-1] < ema21_15[-1] and
-                     rows1h[-1]["c"] < ema9_1h[-1] < ema21_1h[-1] and
-                     rows4h[-1]["c"] < ema9_4h[-1] < ema21_4h[-1])
-    if not (long_aligned or short_aligned):
-        return reject("trend_alignment")
+    if ema9_15[-1] == ema21_15[-1]:
+        return reject("EMA_alignment")
+    long_aligned = ema9_15[-1] > ema21_15[-1]
     side = "LONG" if long_aligned else "SHORT"
     direction = 1 if long_aligned else -1
+    failures = [key for key,ok in (
+        ("trend_1h", direction*close1h[-1]>direction*ema9_1h[-1]>direction*ema21_1h[-1]),
+        ("trend_4h", direction*close4h[-1]>direction*ema9_4h[-1]>direction*ema21_4h[-1]),
+        ("hourly_structure", structure_ok(rows1h,side))
+    ) if not ok]
+    if failures:
+        if diagnostics is not None:
+            for key in failures:
+                diagnostics[key] += 1
+        return None
     j, held = sequence(rows15, side)
     if j is None:
         return reject("structure_break")
@@ -640,16 +646,23 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
     if not complete_frames(rows15,rows1h,rows4h,time.time()*1000):
         return reject("unclosed_or_gapped_history")
     entry = last["c"]
-    stop = stop_for(rows1h,side,entry,atr(rows1h))
+    ha = atr(rows1h)
+    stop = stop_for(rows1h,side,entry,ha)
     if stop is None:
-        return reject("stop_outside_limit" if structure_ok(rows1h,side) else "hourly_structure")
-    risk = abs(entry - stop)
-    if not clear_path(rows1h,side,entry,entry+direction*2*risk):
+        return reject("invalid_stop")
+    targets = structural_targets(rows15,rows1h,rows4h,side,entry,ha,atr(rows4h))
+    if len(targets)!=3:
+        return reject("missing_structural_targets")
+    if not covers_costs(side,entry,targets[0]):
+        return reject("tp1_costs")
+    if not clear_path(rows1h,side,entry,targets[0]):
         return reject("opposing_daily_extreme")
-    # Five mandatory setup points plus independent strength confirmations.
-    quality = (5 + 2*int(direction*(entry-anchored_vwap)>0)
-               + int(direction*(entry-(orh if long_aligned else orl))>0)
-               + int(body >= .2*average_range) + int(vr >= 2))
+    # The five setup checks above each earn one point. Safety gates never earn points.
+    points = dict(trend=1,cross=1,breakout=1,retest=1,volume=1,
+                  vwap=2*int(direction*(entry-anchored_vwap)>0),
+                  opening=int(direction*(entry-(orh if long_aligned else orl))>0),
+                  body=int(body>=.2*average_range),surge=int(vr>=2))
+    quality = sum(points.values())
     if quality < 8:
         return reject("quality")
 
@@ -662,9 +675,8 @@ def confirmed_signal(rows15: list[dict], rows1h: list[dict], rows4h: list[dict],
         "candle": last["t"],
         "entry": entry,
         "stop": stop,
-        "tp1": entry + direction * 2 * risk,
-        "tp2": entry + direction * 3 * risk,
-        "tp3": entry + direction * 4 * risk,
+        "tp1": targets[0], "tp2": targets[1], "tp3": targets[2],
+        "quality_points": points, "risk_warning": abs(entry-stop)/entry>.03,
         "volume": vr,
         "orh": orh, "orl": orl, "anchored_vwap": anchored_vwap,
         "max_drift": min(entry * .005, average_range * .35),
@@ -759,18 +771,14 @@ def fmt(value: float, size_decimals:int) -> str:
 async def send_push(session: aiohttp.ClientSession, market: Market, signal: dict) -> bool:
     if not valid_levels(signal):
         return False
-    d = {"LONG":1,"SHORT":-1}.get(signal.get("side"),0)
-    entry,stop=signal["entry"],signal["stop"]
-    risk=d*(entry-stop)
-    if not (entry>0 and .015-1e-10<=risk/entry<=.03+1e-10 and
-            all(math.isclose(signal[f"tp{i}"],entry+d*(i+1)*risk) for i in (1,2,3))):
-        return False
     title = f"PRIME TRADE ALERTS PRO · CONFIRMED ENTRY · {signal['side']} · {market.coin}"
     body = (
         f"ENTRY {fmt(signal['entry'], market.size_decimals)} | SL {fmt(signal['stop'], market.size_decimals)} | "
         f"TP1 {fmt(signal['tp1'], market.size_decimals)} | TP2 {fmt(signal['tp2'], market.size_decimals)} | "
         f"TP3 {fmt(signal['tp3'], market.size_decimals)} | {signal['quality']}/10 | VOL {signal['volume']:.2f}×"
     )
+    if signal.get("risk_warning"):
+        body += " | SL distance exceeds 3%"
     if "candle" in signal:
         body += " | " + datetime.fromtimestamp(signal["candle"]/1000+900, timezone.utc).strftime("%m-%d %H:%M UTC")
     if DRY_RUN:
@@ -907,7 +915,7 @@ def executable_quote_ok(book, market, signal, now_ms):
         d = {"LONG":1, "SHORT":-1}[signal["side"]]
         price = ask if d == 1 else bid
         risk = d*(price-signal["stop"])/price
-        return (.015-1e-10 <= risk <= .03+1e-10 and d*(signal["tp1"]-price)>0
+        return (risk > 0 and signal["stop"]>0 and covers_costs(signal["side"],price,signal["tp1"])
                 and abs(price-signal["entry"]) <= signal["max_drift"])
     except (KeyError,IndexError,TypeError,ValueError,OverflowError):
         return False
@@ -940,8 +948,7 @@ async def verify_fresh_signal(session: aiohttp.ClientSession, market: Market, si
             and 100000 <= float(context.get("openInterest") or 0)*current < math.inf
             and math.isfinite(signal["max_drift"]) and signal["max_drift"] >= 0
             and abs(current - signal["entry"]) <= signal["max_drift"]
-            # Match replay's entry risk bounds even when the quote is within drift.
-            and .015-1e-10 <= abs(current - signal["stop"]) / current <= .03+1e-10
+            and signal["stop"]>0 and covers_costs(signal["side"],current,signal["tp1"])
             and (signal["stop"] < current < signal["tp1"] if signal["side"] == "LONG"
                  else signal["tp1"] < current < signal["stop"])
         )
@@ -1052,13 +1059,8 @@ async def run_cycle() -> None:
                         # Early push requires a fresh, directionally aligned hourly trend.
                         # Keep confirmed entry logic and market eligibility independent.
                         hours = _history_cache.get((market.coin, '1h', 17), [])
-                        side = stages.early(bars, int(time.time()*1000))
-                        if side and len(hours) >= 110 and has_current_history(market, '1h', 17):
-                            if all(b['t']-a['t']==3600000 for a,b in zip(hours,hours[1:])):
-                                closes = [r['c'] for r in hours]
-                                fast, slow = ema(closes,9)[-1], ema(closes,21)[-1]
-                                if (side == 'LONG' and fast > slow) or (side == 'SHORT' and fast < slow):
-                                    await stages.watch(market,bars,_watch_seen)
+                        if hours:
+                            await stages.watch(market,bars,_watch_seen,hours)
                     except Exception as error:
                         print('Watch relay failed',market.coin,type(error).__name__,flush=True)
             # Carry a verified setup across the next quarter only for 30m validity.
@@ -1232,4 +1234,5 @@ if __name__ == "__main__":
             print("Scanner already active for this state file", flush=True)
         else:
             asyncio.run(main())
+
 

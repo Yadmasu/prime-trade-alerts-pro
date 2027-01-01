@@ -1250,7 +1250,7 @@ body.pro-tabs-on main>section,.panel,#liveChart,.chartwrap,#tvchart{min-width:0;
       <span class="live-dot">READY</span>
     </div>
 
-    <b>EMA9/21 · 15m ENTRY + 1H TREND · VOLUME ≥ 1.5× · 24H VOLUME ≥ $1M</b>
+    <b>EMA9/21 · 15m ENTRY + 1H/4H TREND · VOLUME ≥ <span id="volumeThreshold">1.5</span>× · 24H VOLUME ≥ $1M</b>
 
     <p class="muted mini">
       Confirmed entry requires aligned trend, a completed entry candle,
@@ -1468,6 +1468,7 @@ const API='https://api.hyperliquid.xyz/info';
 const $=id=>document.getElementById(id);
 
 const MIN=60000;
+let scannerVolume=1.5;
 let entryWindowMs=15*MIN, clockOffset=0;
 const marketNow=()=>Date.now()+clockOffset;
 async function syncClock(){
@@ -1476,6 +1477,8 @@ async function syncClock(){
     const response=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(3500)});
     if(!response.ok)return;
     const data=await response.json(),end=Date.now();
+    if(Number.isFinite(data.volume_ratio)&&data.volume_ratio>=1)scannerVolume=data.volume_ratio;
+    if($("volumeThreshold"))$("volumeThreshold").textContent=String(scannerVolume);
     if([300,900,1800].includes(data.window_s))entryWindowMs=data.window_s*1000;
     if(Number.isSafeInteger(data.now)&&end-start<3000)
       clockOffset=data.now-Math.round((start+end)/2);
@@ -3037,7 +3040,7 @@ async function scannerApproved(coin,plan){
     const data=await response.json();
     return data.dry===false && data.stale===false && data.signals.some(x=>
       x.market===coin && x.candle===plan.candle && x.side===plan.side &&
-      x.status==='Active' && x.quality>=8 && x.quality<=10 &&
+      x.status==='Active' && x.quality===plan.quality && x.quality>=8 && x.quality<=10 &&
       x.confirmed_at<=data.now && data.now<x.expires_at &&
       x.verified_ms<=data.now && data.now-x.verified_ms<60000 &&
       ['entry','stop','tp1','tp2','tp3'].every(k=>Number.isFinite(x[k]) &&
@@ -3112,9 +3115,14 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),va
   const edge=isLong?Math.max(...candles1h.slice(-24).map(x=>x.h)):Math.min(...candles1h.slice(-24).map(x=>x.l));
   const space=d*(edge-entry);
   const zones=structureTargets(candles15,candles1h,candles4h,side,entry,stop);
+  const threshold=typeof scannerVolume==='number'?scannerVolume:1.5;
   const checks={
-    trend:directional&&ha>0&&trendStructure&&higher(candles1h)===side&&higher(candles4h)===side,
-    volume:Number.isFinite(vr)&&vr>=1.5,
+    structure1h:directional&&ha>0&&trendStructure,
+    trend1h:directional&&higher(candles1h)===side,
+    trend4h:directional&&higher(candles4h)===side,
+    volume:Number.isFinite(vr)&&vr>=threshold,
+    session:!!opening,
+    validWindow:age>=0&&age<validityMs,
     cross:directional&&aligned,
     vwap:opening&&directional?(isLong?entry>opening.vwap:entry<opening.vwap):null,
     opening:opening&&directional?(isLong?entry>opening.orh:entry<opening.orl):null,
@@ -3127,24 +3135,31 @@ function confirmEntry(candles15,analysis,candles1h,candles4h,clock=Date.now(),va
     risk:directional&&Number.isFinite(riskPct)&&riskPct>0&&stop>0,
     fresh:end===Math.floor(clock/900000)*900000
   };
-  const quality=[checks.trend,checks.cross,checks.breakout,checks.retest,checks.volume,
-    checks.vwap,checks.vwap,checks.opening,d*(entry-last.o)>=.2*a,vr>=2].filter(Boolean).length;
-  const failed=Object.keys(checks).filter(k=>!checks[k]);
-  if(checks.fresh&&age>=validityMs)failed.push('entry expired');
-  if(!opening)failed.push('session data');
+  const weights={trend:1,cross:1,breakout:1,retest:1,volume:1,vwap:2,opening:1,body:1,surge:1};
+  const factors={trend:checks.structure1h&&checks.trend1h&&checks.trend4h,
+    cross:checks.cross,breakout:checks.breakout,retest:checks.retest,volume:checks.volume,
+    vwap:checks.vwap,opening:checks.opening,body:directional&&a>0&&d*(entry-last.o)>=.2*a,surge:vr>=2};
+  const points=Object.fromEntries(Object.entries(weights).map(([k,w])=>[k,factors[k]?w:0]));
+  const quality=Object.values(points).reduce((a,b)=>a+b,0);
+  const scoring={quality,weights,points,threshold};
+  const failed=Object.keys(checks).filter(k=>!['vwap','opening','validWindow'].includes(k)&&!checks[k]);
+  if(!checks.validWindow)failed.push('entry expired');
   if(quality<8)failed.push('quality below 8');
   const preview=directional&&checks.fresh&&Math.min(entry,stop)>0?{side,vr,entry,stop,zones,tp1:zones[0]?.price,tp2:zones[1]?.price,tp3:zones[2]?.price}:null;
-  if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.filter(k=>k!=='cross'||checks.breakout).map(k=>k==='cross'?'alignment since breakout':k).join(', '),emaSide:side,checks,quality,preview,time:end};
-  return {...analysis,...opening,...preview,emaSide:side,preview,quality,vr,a,riskPct,time:end,candle:last.t,last,confirmed:true,reason:'CONFIRMED',checks};
+  if(failed.length)return {confirmed:false,reason:'Waiting: '+failed.filter(k=>k!=='cross'||checks.breakout).map(k=>k==='cross'?'alignment since breakout':k).join(', '),emaSide:side,checks,...scoring,preview,time:end};
+  return {...analysis,...opening,...preview,emaSide:side,preview,...scoring,vr,a,riskPct,time:end,candle:last.t,last,confirmed:true,reason:'CONFIRMED',checks};
 
 }
 
 function renderSignalQuality(signal={},info=null,liveValid=null){
   const checks=signal.checks||{};
   const rows=[
-    ['1H structure + 1H/4H trend',checks.trend],
-    ['Volume ≥ 1.5×',checks.volume],
-    ['15m EMA9/21 + 1H/4H alignment since breakout',checks.breakout?checks.cross:null],['Above/below anchored VWAP',checks.vwap],['Opening range breakout',checks.opening],
+    ['1H structure · HH/HL or LL/LH',checks.structure1h],
+    ['1H trend · close and EMA9/21',checks.trend1h],
+    ['4H trend · close and EMA9/21',checks.trend4h],
+    ['Session data',checks.session],['Entry window',checks.validWindow],
+    ['Volume ≥ '+(signal.threshold??1.5)+'×',checks.volume],
+    ['15m EMA9/21 + 1H/4H alignment since breakout',checks.breakout?checks.cross:null],
     ['Structure break',checks.breakout],['Held level retest',checks.retest],['Three distinct structural targets',checks.targets],['TP1 covers estimated costs · 10 bp per side',checks.costs],['24h level vs structural TP1',checks.clearance],
     ['Directional candle close',checks.candle],
     ['Valid stop and targets',checks.risk],
@@ -3159,7 +3174,12 @@ function renderSignalQuality(signal={},info=null,liveValid=null){
   const direction=signal.emaSide==='LONG'?'BULLISH · 9 > 21':
     signal.emaSide==='SHORT'?'BEARISH · 9 < 21':signal.emaSide==='MIXED'?'FLAT':'PENDING';
   const current='<div class="quality-item"><span>Current EMA9/21 · last 15m close</span><b>'+direction+'</b></div>';
-  $('signalQuality').innerHTML=current+'<div class="quality-item"><span>Weighted quality · '+passed+'/'+rows.length+' checks</span><b>'+score+'/10</b></div>'+rows.map(([label,value])=>{
+  const labels={trend:'Structure and both trends',cross:'Alignment since breakout',breakout:'Breakout',
+    retest:'Held retest',volume:'Minimum volume',vwap:'Anchored VWAP',opening:'Opening range',body:'Body ≥ 0.2 ATR',surge:'Volume ≥ 2×'};
+  const contributions=Object.entries(signal.weights||{}).map(([k,w])=>
+    `<div class="quality-item"><span>${labels[k]}</span><b>${signal.points[k]}/${w}</b></div>`).join('');
+  $('signalQuality').innerHTML=current+'<div class="quality-item"><span>Weighted quality · minimum 8</span><b>'+score+'/10</b></div>'+contributions+
+    '<div class="quality-item"><span>Required checks · all must pass</span><b>'+passed+'/'+rows.length+'</b></div>'+rows.map(([label,value])=>{
     const state=value===true?'pass':value===false?'fail':'';
     const text=value===true?'PASS':value===false?'WAIT':'PENDING';
     return `<div class="quality-item ${state}"><span>${esc(label)}</span><b>${text}</b></div>`;
@@ -3337,10 +3357,10 @@ function renderConfirmed(
   if(!signal.confirmed){
 
     const checkLabels = {
-      trend:'15m / 1H / 4H trend alignment',
+      structure1h:'1H structure',trend1h:'1H trend',trend4h:'4H trend',
       risk:'Stop-loss risk',
-      vwap:'Anchored VWAP',opening:'Opening range breakout',
-      volume:'Volume ≥ 1.5×',
+      session:'Session data',validWindow:'Entry window',
+      volume:'Volume ≥ '+(signal.threshold??scannerVolume)+'×',
       fresh:'Fresh completed 15m candle',
       ...(signal.checks?.breakout?{cross:'15m EMA9/21 + 1H/4H alignment since breakout'}:{}),
       breakout:'6-bar structure break',retest:'Held level retest',costs:'TP1 must cover estimated costs',targets:'Need three structural targets within range',clearance:'TP1 clearance',
@@ -3349,6 +3369,7 @@ function renderConfirmed(
     const missing = Object.entries(checkLabels)
       .filter(([key])=>signal.checks?.[key]===false)
       .map(([,label])=>label);
+    if(signal.quality<8)missing.push('Quality below 8/10');
     const missingHtml = missing.length
       ? '<p class="muted mini"><b>BLOCKING CHECKS:</b> '+
         missing.map(esc).join(' · ')+'</p>'
@@ -5541,7 +5562,7 @@ setInterval(()=>{
   element('sizeBtn').onclick=()=>{
     try{
       const r=PrimeLab.risk(numInput('capital'),numInput('riskInput'),numInput('entryInput'),numInput('stopInput'),numInput('costInput'),venue.value==='cme'?Number(PrimeLab.contracts[contract.value]):1,venue.value!=='crypto');
-      element('sizing').textContent=r.side+' · '+r.units+({en:' units · estimated loss $',am:' ክፍሎች · የተገመተ ኪሳራ $',ti:' ክፋላት · ግምታዊ ክሳራ $'}[ui.value])+r.loss.toFixed(2)+' · '+r.targets.map((v,i)=>'TP'+(i+1)+' '+Number(v.toPrecision(9))).join(' · ');
+      element('sizing').textContent=r.side+' · '+r.units+({en:' units · estimated loss $',am:' ክፍሎች · የተገመተ ኪሳራ $',ti:' ክፋላት · ግምታዊ ክሳራ $'}[ui.value])+r.loss.toFixed(2);
     }catch(e){element('sizing').textContent={en:e.message,am:'ግቤቶቹንና የኪሳራ ገደቡን ያረጋግጡ።',ti:'ዝኣተዉ ቁጽርታትን ደረት ክሳራን ኣረጋግጹ።'}[ui.value];}
   };
   element('runReplay').onclick=()=>{
@@ -5571,7 +5592,7 @@ setInterval(()=>{
       const last=bars.at(-1),end=last.t+step,closes=bars.map(b=>b.c);
       return [label,{count:bars.length,closedAt:new Date(end).toISOString(),ageSeconds:Math.floor((now-end)/1000),current:end===Math.floor(now/step)*step,ema9:round(ema(closes,9).at(-1)),ema21:round(ema(closes,21).at(-1)),volumeRatio:round(volumeRatio(bars)),candles:bars.slice(-12).map(b=>[b.t,b.o,b.h,b.l,b.c,b.v])}];
     }));
-    const c=confirmEntry(...[snap.frames[0],snap.analysis,snap.frames[1],snap.frames[2]],now);
+    const c=confirmEntry(...[snap.frames[0],snap.analysis,snap.frames[1],snap.frames[2]],now,entryWindowMs);
     const confirmed=c.confirmed===true && await scannerApproved(snap.id,c);
     const payload={market:snap.id,display:snap.timeframe,asOf:new Date(now).toISOString(),columns:['openTimeMs','open','high','low','close','volume'],frames,confirmation:{confirmed,reason:c.reason,checks:c.checks,levels:confirmed?Object.fromEntries(['side','entry','stop','tp1','tp2','tp3'].map(k=>[k,c[k]])):null}};
     const prompt='Respond in '+lang+'. Research only. Analyze trend, structure, support/resistance, EMA9/21, volume and freshness. Distinguish current candle data from the signal validity window. Give conditional LONG/SHORT/WAIT; no confirmed trade levels unless confirmation passes. Never invent missing data. '+JSON.stringify(payload);

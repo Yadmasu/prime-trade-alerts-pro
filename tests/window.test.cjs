@@ -79,3 +79,22 @@ test('current EMA direction is informational while breakout alignment is pending
   ctx.renderSignalQuality(conflict);
   assert.match(panel.innerHTML,/since breakout<\/span><b>WAIT/);
 });
+
+test('SUI regression separates setup weights, cost gate and trend diagnostics',()=>{
+  const frames=JSON.parse(fs.readFileSync('sui_20261231.json','utf8'))
+    .map(frame=>frame.map(([t,o,h,l,c,v])=>({t,o,h,l,c,v})));
+  const [m,h,f]=frames;
+  const result=ctx.confirmEntry(m,{},h,f,m.at(-1).t+900000);
+  assert.equal(result.confirmed,false);
+  assert.equal(result.checks.costs,false);
+  assert.equal(result.checks.structure1h,false);
+  assert.equal(result.quality,Object.values(result.points).reduce((a,b)=>a+b));
+  assert.equal(Object.values(result.weights).reduce((a,b)=>a+b),10);
+  assert.equal(result.weights.vwap,2);
+  for(const gate of ['costs','fresh','risk','targets','clearance','session','validWindow']){
+    assert.equal(result.weights[gate],undefined);
+  }
+  assert.equal(result.preview.tp1,.57333);
+  assert.equal(result.preview.tp2,.57619);
+  assert.equal(result.preview.tp3,.57745);
+});
